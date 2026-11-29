@@ -790,6 +790,18 @@
     applyQuestionText($('#gzQuestion').value);
     computePan();
   };
+  /* 占问框一改就同步到题面字段，不必等下一次「排盘」。
+   * 盘面首行、断卦、AI 与落库读的都是 #useSelect/#useCustom，只在排盘时
+   * 同步一次的话，「排盘 → 再改占问 → 直接存库」这条很自然的顺序就会丢占问
+   * （王哥 2026-11-29 那卦正是如此：存进去成了「未注明所测」）。 */
+  const _gzQ = $('#gzQuestion');
+  if (_gzQ) _gzQ.addEventListener('input', function () { applyQuestionText(_gzQ.value); });
+  const _castQ = $('#castQuestion');
+  if (_castQ) _castQ.addEventListener('input', function () {
+    // 只在干支口径不可见时才接管：#castQuestion 是「按卦名起卦」那一行的框
+    const gz = $('#gzCard');
+    if (!gz || gz.hidden) applyQuestionText(_castQ.value);
+  });
 
   // 供「古籍卦例库」把一条卦例原样送进来：六爻由卦名反推，月建/日辰照搬，
   // 缺月建时保留当前所选（古籍多数只记月日，不强求）
@@ -1595,7 +1607,14 @@
     });
     resetTossState();
     applyQuestionText(res.question || '');
-    if (res.question && $('#castQuestion')) $('#castQuestion').value = res.question;
+    /* 识别到的占问要回填到**用户眼前那个框**：导入后自动跳回首页，人看到的是
+     * 干支面板的 #gzQuestion（不是画板/按卦名那行的 #castQuestion）。
+     * 2026-11-29 王哥那卦就是这么丢的：这里只填了 #castQuestion，干支面板的
+     * 占问框空着，他手动补进去、再点存库，落库却是空串（列表显示「未注明所测」）。 */
+    if (res.question) {
+      if ($('#castQuestion')) $('#castQuestion').value = res.question;
+      if ($('#gzQuestion')) $('#gzQuestion').value = res.question;
+    }
     // 占问回填后，干支模式下由 computePan 统一排；断语跟着换新卦
     setDuan('', '');
     computePan();
@@ -1868,10 +1887,47 @@
 
   function currentQuestion() {
     const t = $('#useSelect').value;
-    if (!t) return '';
-    if (t === '__custom__') return userText();
+    if (!t) return fallbackVisibleQuestion();
+    if (t === '__custom__') {
+      /* 自定义类但补充框是空的：同样可能是「排盘后又改了占问框」，
+       * 以可见框为准；两边都空就返回空串。 */
+      return userText() || fallbackVisibleQuestion();
+    }
     const lab = domainLabel(), u = userText();
     return u ? lab + '｜' + u : lab;
+  }
+
+  /* ---------- 盘面上那两个「占问」输入框的兜底 ----------
+   *
+   * 界面里有两个各自独立的占问框：
+   *   #gzQuestion    干支排盘面板的「占问」（本卦那一行）
+   *   #castQuestion  按卦名起卦那一行的「占问」
+   * 它们只是「填写入口」，真正的题面字段是 #useSelect/#useCustom，由
+   * applyQuestionText() 写入。而 applyQuestionText 只在**点排盘**时才被调用。
+   *
+   * 于是有个很自然的用法会丢占问（王哥 2026-11-29 就是这么丢的）：
+   *   先点「排盘」→ 再回头在占问框里敲字 → 直接点「存入卦例库」
+   * 盘面上明明写着占问，落库却是空串，列表显示「（未注明所测）」。
+   * 这不是他没填，是填了没同步。存库/断言时都以可见输入框为准兜一层。
+   *
+   * 只在对应面板可见时读：切了口径，另一个框里可能还留着上一卦的字。 */
+  function visibleQuestionInput() {
+    const gz = $('#gzCard');
+    const gzOn = gz && !gz.hidden;
+    if (gzOn) return String(($('#gzQuestion') || {}).value || '').trim();
+    return String(($('#castQuestion') || {}).value || '').trim();
+  }
+
+  /* 兜底值：可见框里有人写、且题面字段是空的，才用它，并回写到题面——
+   * 回写是为了让断卦/AI 也拿同一句话，不然「存进库的」和「断的时候用的」不一致。 */
+  function fallbackVisibleQuestion() {
+    const v = visibleQuestionInput();
+    if (!v) return '';
+    const sel = $('#useSelect');
+    const uc = $('#useCustom');
+    if (sel) sel.value = '__custom__';
+    if (uc) { uc.value = v; uc.hidden = false; }
+    return v;
   }
 
   /* 固定事类的补充提示：锚点取自该类规程自己声明的 premise.anchors

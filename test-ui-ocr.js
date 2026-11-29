@@ -339,6 +339,63 @@ function eq(name, got, want) {
   await page.waitForTimeout(300);
   eq('点「放弃」后预览收起', await page.$eval('#ocrPreview', function (e) { return e.hidden; }), true);
 
+  /* ---------- 占问：排盘之后再改占问框，直接存库不能丢 ----------
+   * 王哥 2026-11-29：「我保存前手动输入了占问项，但保存到个人卦例库后没显示」。
+   * 界面里 #gzQuestion（干支面板）与 #castQuestion（按卦名那行）只是**填写入口**，
+   * 真正的题面字段是 #useSelect/#useCustom，原本只在点「排盘」时同步一次。
+   * 于是「先排盘 → 回头改占问 → 直接存库」这条顺序落库是空串，列表印「未注明所测」。
+   * 现在占问框 input 即同步；这里把这条顺序固定下来，防回归。 */
+  await page.click('#sideRail .tb-btn[data-k="board"]');
+  await page.waitForTimeout(500);
+  /* 用文本导入构造这一组：OCR 的 mock 队列在前几组已经用完（两张图），
+   * 再点截图导入会一直等不到 #btnOcrLoad。文本导入与截图导入走的是同一个
+   * ocrLoadToPan，占问这条链路完全一致。 */
+  await page.evaluate(function () { document.querySelector('#bdOcrText').click(); });
+  await page.waitForTimeout(400);
+  /* 换一个前面没用过的卦：同一组合卦会让 castId 沿用上一条记录，
+   * 点「存入」变成「更新那一条」，这一组就验不到新写入。 */
+  await page.fill('#bdOcrRaw', [
+    '月日：(丙午年) 己亥月 乙未日 (空 辰巳)',
+    '乾：乾为天        离：火天大有'
+  ].join(String.fromCharCode(10)));
+  await page.evaluate(function () { document.querySelector('#bdOcrParse').click(); });
+  await page.waitForTimeout(600);
+  await page.click('#btnOcrLoad');
+  await page.waitForTimeout(1500);
+
+  const qBefore = await page.evaluate(function () {
+    const q = document.getElementById('gzQuestion');
+    if (!q) return null;
+    q.value = '';
+    q.dispatchEvent(new Event('input'));
+    return { gzVisible: !document.getElementById('gzCard').hidden };
+  });
+  ok('干支面板是可见的（导入后自动回到首页排盘）', qBefore && qBefore.gzVisible);
+
+  /* 清空后题面必须也空——否则下面「手输后同步」是捡了上一卦的残留 */
+  eq('清空占问框后题面同步为空', await page.evaluate(function () {
+    return document.getElementById('useSelect').value;
+  }), '');
+
+  await page.fill('#gzQuestion', '这单货能按时交付吗');
+  await page.waitForTimeout(300);
+  eq('占问框一改，题面立刻同步（不必再点排盘）', await page.evaluate(function () {
+    return {
+      sel: document.getElementById('useSelect').value,
+      custom: document.getElementById('useCustom').value
+    };
+  }), { sel: '__custom__', custom: '这单货能按时交付吗' });
+
+  await page.click('#btnSave');
+  await page.waitForTimeout(1600);
+  const qSaved = await page.evaluate(function () {
+    const a = JSON.parse(window.__files['卦例库.json'] || '[]');
+    /* 按占问找这一条：位置会随前几组测试变化，写死下标会抓到别人 */
+    const r = a.filter(function (x) { return x.hex && x.hex.indexOf('乾为天') >= 0; })[0] || {};
+    return { q: r.question, hex: r.hex, n: a.length };
+  });
+  eq('排盘后补的占问也落库了（不再是空串）', qSaved.q, '这单货能按时交付吗');
+
   eq('全程无页面错误', errs.slice(0, 3), []);
   await b.close();
 
