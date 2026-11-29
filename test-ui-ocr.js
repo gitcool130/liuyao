@@ -177,7 +177,77 @@ function eq(name, got, want) {
   eq('存入卦例库多一条', saved.n, 1);
   ok('记录里卦名对', String(saved.hex).indexOf('雷水解') >= 0 && String(saved.hex).indexOf('坤为地') >= 0, saved.hex);
   ok('记录里四柱对', String(saved.pil).indexOf('乙未') >= 0, saved.pil);
+  /* 王哥 2026-11-28 的第二个要求：存进卦例库后，再从库里装入，公历还得显示。
+   * 实现上没加新数据库列——阳历并进 pillars（「干支 … ／ 阳历 …」），
+   * 云端固定列清单本来就含 pillars，本地层又保留任意字段，一条改动两边都通。 */
+  ok('存库时阳历并进了 pillars（干支 ／ 阳历 …）',
+    String(saved.pil).indexOf('／ 阳历 2026年11月17日 16:35') >= 0, saved.pil);
+  ok('pillars 长度没超云端上限 80 字', String(saved.pil).length <= 80, '长度 ' + String(saved.pil).length);
   eq('记录里六爻爻值完整（0/9/6 三档）', saved.tosses, [0, 9, 0, 9, 0, 0]);
+
+  /* ---------- 从卦例库装入：公历要跟着回来 ---------- */
+  /* 这条是需求 H 的核心：存进去是「干支 ／ 阳历 …」，还原时得把两段拆开，
+   * 干支认四柱、阳历挂回 gzState.solar，盘面才印得出那一行。 */
+  await page.click('#sideRail .tb-btn[data-k="lib"]');
+  await page.waitForTimeout(600);
+  /* 卦例库面板打开时列表是空的——它不自动加载，要点「载入卦例库」（#btnLib）。
+   * 漏这一步，下面所有选择器都扑空，而后面的盘面断言会拿上一张盘蒙混过关（假绿）。 */
+  const libLoadedOk = await page.evaluate(function () {
+    const b = document.getElementById('btnLib');
+    if (b) b.click();
+    return !!b;
+  });
+  await page.waitForTimeout(1500);
+  ok('「载入卦例库」点得动', libLoadedOk, '');
+
+  /* 先点列表项看详情（#libDetail 是 loadCast 之后才渲染的），再点「装入」。
+   * 两个动作都走 #libList 上的同一套事件委托，所以顺序不能反：
+   * 先装入的话详情根本还没出来，断言会空过。 */
+  const detail = await page.evaluate(function () {
+    const item = document.querySelector('#libList .lib-item[data-id]');
+    if (item) item.click();
+    return { clicked: !!item };
+  });
+  await page.waitForTimeout(1200);
+  const reDetail = await page.evaluate(function () {
+    return { text: (document.getElementById('libDetail') || {}).textContent || '' };
+  });
+  ok('点列表项能出详情', detail.clicked);
+  ok('库详情把干支与阳历分成两行（不糊成一句）',
+    reDetail.text.indexOf('阳历 2026年11月17日 16:35') >= 0 &&
+    reDetail.text.indexOf('／ 阳历') < 0, reDetail.text.slice(0, 140));
+
+  const restored = await page.evaluate(function () {
+    /* 先把口径切到「公历时刻」——setCastMode 会清掉 gzState.solar，
+     * 盘面那一行阳历随之消失。这样下面「再装入后阳历还在」才是真的验还原，
+     * 而不是捡上一张盘残留的文本（假绿）。 */
+    const md = document.getElementById('btnModeDate');
+    if (md) md.click();
+    /* 「装入」按钮：.lib-load 带 data-restore，单击即还原（WebView2 里双击不可靠） */
+    const btn = document.querySelector('#libList .lib-load[data-restore]');
+    if (btn) btn.click();
+    return { clicked: !!btn, cleared: !!md };
+  });
+  await page.waitForTimeout(1600);
+  const rePan = await page.evaluate(function () {
+    const lines = document.getElementById('classicText').textContent.split('\n');
+    return {
+      /* 还原是否真的发生了：干支面板上的日辰选择器。原来那三条断言只查文本，
+       * 上一张盘还留在屏上时会假绿——2026-11-28 这轮就撞上过。 */
+      daySel: (document.getElementById('gzDay') || {}).value,
+      solarLine: lines.filter(function (l) { return l.indexOf('阳历') >= 0; })[0] || '',
+      head0: lines.filter(function (l) { return l.indexOf('干支：') >= 0; })[0] || '',
+      timeInfo: (document.getElementById('timeInfo') || {}).textContent || ''
+    };
+  });
+  ok('库里点得动「装入」（找得到入口）', restored.clicked);
+  eq('再装入后口径回到干支', await page.evaluate(function () {
+    return document.getElementById('btnModeGz').className.indexOf('primary') >= 0;
+  }), true);
+  ok('再装入后盘面阳历还在（2026年11月17日 16:35）',
+    rePan.solarLine.indexOf('2026年11月17日 16:35') >= 0, rePan.solarLine || '(空)');
+  ok('再装入后四柱照旧（乙未日）', rePan.head0.indexOf('乙未') >= 0, rePan.head0);
+  ok('占时卡片也印阳历', rePan.timeInfo.indexOf('2026年11月17日 16:35') >= 0, rePan.timeInfo.slice(0, 60));
 
   /* ---------- 盘二：静卦 + 占问 ---------- */
   await backToBoardAndShot();

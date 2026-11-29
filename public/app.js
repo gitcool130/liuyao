@@ -382,6 +382,41 @@
     return p;
   }
 
+  /* 存库时把阳历并进 pillars 字段：「干支 丙午年 己亥月 乙未日 ／ 阳历 2026年11月28日 13:18」。
+   * 为什么不新增一个数据库列：casts 表加列要写迁移，没迁移过的旧库会因
+   * 「no such column」整条 INSERT 失败——连卦例都存不进去（category 那一列
+   * 就吃过这个亏，服务端注释里写着）。pillars 是自由文本列（上限 80 字），
+   * 干支＋阳历拼起来约 40 字，放得下。
+   * 云端固定列清单里已有 pillars，本地层 Object.assign 保留任意字段，
+   * 所以这一处改动两边都通，不需要动 functions/。 */
+  function pillarsForStore(pil, solarText) {
+    const gz = gzPillarText(pil);
+    return solarText ? (gz + ' ／ 阳历 ' + solarText) : gz;
+  }
+
+  /* pillars 文本 → { gzText, solarText }。老记录只有干支，solarText 为空。
+   * 认「／ 阳历 」这个分隔符；也容忍旧的纯干支文本（不加任何东西）。 */
+  function splitPillarsText(txt) {
+    const s = String(txt || '');
+    const at = s.indexOf('／ 阳历 ');
+    if (at < 0) return { gzText: s, solarText: '' };
+    return {
+      gzText: s.slice(0, at).replace(/\s+$/, ''),
+      solarText: s.slice(at + '／ 阳历 '.length).replace(/\s+$/, '')
+    };
+  }
+
+  /* 「2026年11月28日 13:18」→ {y,m,d,hh,mm}；认不出来返回 null。
+   * 与 ocr-paipan 的 readSolar 分开写：那边吃的是 OCR 全文，这里吃的是自己
+   * 写进库的规范文本（格式由 gzSolarText 固定），所以只需一种写法。 */
+  function parseSolarText(txt) {
+    const m = String(txt || '').match(/(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    const y = +m[1], mo = +m[2], d = +m[3], hh = +m[4], mm = +m[5];
+    if (!(y >= 1900 && y <= 2100) || mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mm > 59) return null;
+    return { y: y, m: mo, d: d, hh: hh, mm: mm };
+  }
+
   // 干支模式下的 #timeInfo：与公历模式同格式，但标注口径与旬空
   function renderGzTime() {
     let pil;
@@ -3870,7 +3905,9 @@
     return {
       id: castId,
       datetime: isGz ? ('干支 ' + gzPillarText(pil)) : fmtDT(selectedDate),
-      pillars: isGz ? gzPillarText(pil)
+      /* 阳历（截图/文本导入才有）并在 pillars 里存：不入新列、走既有字段，
+       * 详见 pillarsForStore 的注释。公历口径本来就把时刻写进 datetime，不必拼。 */
+      pillars: isGz ? pillarsForStore(pil, pan.solarText)
         : (pil.yearGZ + '年 ' + pil.monthGZ + '月 ' + pil.dayGZ + '日 ' + pil.hourGZ + '时'),
       // 卦例库统一存「标签｜原文」：原先固定类存的是整条选项文案
       // （「求财 · 买卖 · 财物 · 妻（男测婚姻）」），既长又丢用户原话。
@@ -4729,10 +4766,22 @@
     } else {
       // 干支口径：从四柱文本还原（缺哪柱就用当前值/留空）
       setCastMode('ganzhi');
-      const ym = pilText.match(/(\S{2})年/);
-      const mm = pilText.match(/(\S)月/);
-      const dm = pilText.match(/(\S{2})日/);
-      const hm = pilText.match(/(\S{2})时/);
+      /* pillars 里可能带「／ 阳历 …」（截图导入存下的那一条）。先拆开：
+       * 干支部分照旧认四柱，阳历部分挂回 gzState.solar——这样再从库里装入，
+       * 盘面上那行阳历还在，跟当初存的截图对得上。 */
+      const split = splitPillarsText(pilText);
+      const gzText = split.gzText || pilText;
+      const solarObj = parseSolarText(split.solarText);
+      gzState.solar = solarObj;
+      if (solarObj) {
+        try {
+          selectedDate = C.dateOfWall({ y: solarObj.y, m: solarObj.m, d: solarObj.d, h: solarObj.hh, min: solarObj.mm });
+        } catch (e) { /* 历法表越界：阳历只作对照，拨不过去不影响排盘 */ }
+      }
+      const ym = gzText.match(/(\S{2})年/);
+      const mm = gzText.match(/(\S)月/);
+      const dm = gzText.match(/(\S{2})日/);
+      const hm = gzText.match(/(\S{2})时/);
       const yi = ym ? gzIndexOfGZ(ym[1]) : null;
       const di = dm ? gzIndexOfGZ(dm[1]) : null;
       const ZHI = '子丑寅卯辰巳午未申酉戌亥';
@@ -5097,8 +5146,14 @@
       const cmpHTML = baselineCmpHTML(r.baseline, oc);
       // 代际校验：在途期间用户已点开另一条，丢弃本次响应，不覆盖新详情
       if (myToken !== castToken) return;
+      /* pillars 可能带「／ 阳历 …」（截图导入存下的）。详情里只显示干支那段，
+       * 阳历单独一行、标成「阳历」——混在一起读起来像一句糊话。 */
+      const pSplit = splitPillarsText(r.pillars);
       $('#libDetail').innerHTML = '<div class="ai-block"><b>' + esc(r.hex) + '</b>　<span class="muted">' +
-        esc(r.datetime || '') + '　' + esc(r.pillars || '') + '</span>' +
+        esc(r.datetime || '') + '　' + esc(pSplit.gzText || '') + '</span>' +
+        (pSplit.solarText
+          ? '<div class="muted" style="font-size:13px">阳历 ' + esc(pSplit.solarText) + '</div>'
+          : '') +
         '<div id="libQShown" style="font-size:13px;margin:2px 0 4px"><span class="muted">所测：</span>' +
         (r.question ? esc(r.question) : '<span class="muted">（未注明所测，可在下方补填）</span>') + '</div>' +
         '<pre class="pan-text">' + esc(r.pan_text || '') + '</pre>' +
