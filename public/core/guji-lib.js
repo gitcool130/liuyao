@@ -323,6 +323,79 @@
     return b;
   }
 
+  /* ---------- 公历（古籍原文里偶尔记了，多数没记） ----------
+   * 王哥 2026-11-28：「古籍卦例中，如果有公历也默认显示，没有则不显示」。
+   *
+   * 古籍原文里出现的公历写法很杂，而且**多数不是占卦那天**：
+   *   「此是一九八七年阳历七月十四日，香港湾仔邱伟亮先生之实事也」  ← 是，且是占卦日
+   *   「此是一九九一年阳历九月十九日香港北角陈先生所占」              ← 是，明说「所占」
+   *   「以上两例，是一九七九年阳历九月七日同一天所占」                ← 是，两例共用
+   *   「果于阳历 10 月 1 日成婚」「此乃 1990 年 5 月 25 日，余旅居…」  ← 不是，是应验/纪事
+   *
+   * 所以不能见着日期就贴到盘上——那会把「成婚那天」印成「占卦那天」，
+   * 比不显示糟得多。判据用「所占/占之/卜之」这类明说占卦的字眼，或者
+   * 该日期就是本条唯一的日期引用且伴随「此是/此乃」的叙述（如 0044 那例：
+   * 全条只提一个公历，且这本书的写法就是「此是<日期>…之实事也」＝占卦日）。
+   * 拿不准就返回 null，宁可不显示。 */
+  const NUM_CN = '〇一二三四五六七八九';
+
+  function cnNum(s) {
+    const t = String(s || '').trim();
+    if (/^[0-9]+$/.test(t)) return parseInt(t, 10);
+    /* 「十四」「二十八」这种两位写法：拆在「十」上左右各取一位 */
+    if (t.indexOf('十') >= 0) {
+      const p = t.split('十');
+      const hi = p[0] ? NUM_CN.indexOf(p[0]) : 1;
+      const lo = p[1] ? NUM_CN.indexOf(p[1]) : 0;
+      if (hi < 0 || lo < 0) return null;
+      return (p[0] ? hi : 1) * 10 + lo;
+    }
+    /* 整串单字（年份「一九八七」）：逐字拼成数字串 */
+    let digits = '';
+    for (let i = 0; i < t.length; i++) {
+      const k = NUM_CN.indexOf(t.charAt(i));
+      if (k < 0) return null;
+      digits += k;
+    }
+    return digits ? parseInt(digits, 10) : null;
+  }
+
+  /* 「一九八七年阳历七月十四日」「1990 年 5 月 25 日」「阳历 10 月 1 日」→ {y,m,d,raw}
+   * 无年份的（「果于阳历 10 月 1 日成婚」）不认：公历没有年就不成一个时刻。 */
+  function parseSolarDate(text) {
+    const s = String(text || '');
+    const Y = '(?:[〇一二三四五六七八九]{4}|[0-9]{4})';
+    const N = '(?:[〇一二三四五六七八九十]{1,3}|[0-9]{1,2})';
+    const re = new RegExp('(' + Y + ')\\s*年\\s*(?:阳历|公历)?\\s*(' + N + ')\\s*月\\s*(?:阳历|公历)?\\s*(' + N + ')\\s*日');
+    const m = s.match(re);
+    if (!m) return null;
+    const y = cnNum(m[1]), mo = cnNum(m[2]), d = cnNum(m[3]);
+    if (y == null || mo == null || d == null) return null;
+    if (y < 1900 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    return { y: y, m: mo, d: d, raw: m[0] };
+  }
+
+  /* 从一条卦例的原文里找「占卦当天的公历」。找不到返回 null（＝不显示）。 */
+  function solarOfCase(c) {
+    const body = [c.text, c.conclusion, c.quote, c.head]
+      .filter(function (x) { return typeof x === 'string' && x; }).join('\n');
+    if (!body) return null;
+    /* 按句切开找：一句里同时有公历与「所占」才算数 */
+    const sentences = body.split(/[。！？\n]/).map(function (x) { return x.trim(); }).filter(Boolean);
+    const hits = [];
+    sentences.forEach(function (sen) {
+      const sol = parseSolarDate(sen);
+      if (sol) hits.push({ sen: sen, sol: sol });
+    });
+    if (!hits.length) return null;
+    /* ① 明说「所占」的：最可靠，直接取 */
+    const zhan = hits.filter(function (h) { return /所占|占之|卜之|起占/.test(h.sen); });
+    if (zhan.length === 1) return zhan[0].sol;
+    /* ② 拿不准就不要。命中多条又不是每条都写「所占」时，
+     *    说明这些日期分属占卦/应验/纪事，混在一起贴哪一个都是在编。 */
+    return null;
+  }
+
   function normCase(c, bookName, kind) {
     if (c.__norm) return c;
     let monthZhi = null;
@@ -382,6 +455,9 @@
       raw6: Array.isArray(c.raw6) ? c.raw6 : [],
       note: c.note || '',
       expect: Array.isArray(c.expect) ? c.expect : [],
+      /* 公历：只有原文里明说是「所占」的那天才算（多数古籍根本没记，返回 null）。
+       * 见 solarOfCase 上面那段注释——宁可没有，也不能把应验日贴成占卦日。 */
+      solar: solarOfCase(c),
       kind: kind || 'corpus'
     };
   }
@@ -405,6 +481,13 @@
     else if (typeof c.dayIdx === 'number') s += GAN[c.dayIdx % 10] + ZHI[c.dayIdx % 12] + '日';
     if (typeof c.hourZhi === 'number' && c.hourZhi >= 0) s += ' ' + ZHI[c.hourZhi] + '时';
     return s.replace(/\s+$/, '');
+  }
+
+  /* 「1979年9月7日」。没有公历（绝大多数古籍就是这样）返回空串，界面不印这一行。 */
+  function solarText(c) {
+    const s = c && c.solar;
+    if (!s) return '';
+    return s.y + '年' + s.m + '月' + s.d + '日';
   }
 
   function renderBookSelect() {
@@ -460,12 +543,15 @@
     const mine = b.kind === 'user';
     list.innerHTML = slice.map(function (c, i) {
       const gz = gzText(c);
+      const sol = solarText(c);
       const hex = c.benGua ? '　' + c.benGua + (c.bianGua ? ' 之 ' + c.bianGua : '') : '';
       return '<div class="guji-item" data-k="' + i + '">' +
         '<div class="guji-it-title">' + esc(c.title).slice(0, 96) +
         (mine ? '<button class="gu-edit" data-edit="' + i + '" title="改这一例的书名/干支/卦名/原文">编辑</button>' : '') +
         '</div>' +
         '<div class="guji-it-meta">' + (gz ? esc(gz) : '') + esc(hex) +
+        /* 公历只在这一例的原文真记了「占卦那天」时才出现，没记就不印 */
+        (sol ? '　<span class="guji-solar">阳历 ' + esc(sol) + '</span>' : '') +
         /* title 本身就是占问（多数古籍用例没另起标题）时，meta 行不再重复一次 */
         ((c.question && c.question !== c.title) ? '　占问：' + esc(c.question) : '') +
         (c.chapter ? '　' + esc(c.chapter) : '') +
@@ -555,6 +641,8 @@
     box.innerHTML =
       '<div class="guji-d-title">' + esc(c.title) + '</div>' +
       '<div class="muted">' + esc(c.book) + (c.chapter ? '　·　' + esc(c.chapter) : '') + (gz ? '　·　' + esc(gz) : '') + '</div>' +
+      /* 公历单独一行：原文里真记了「所占」那天才印，没记就不出现 */
+      (solarText(c) ? '<div class="muted guji-solar">阳历 ' + esc(solarText(c)) + '（原文所记占卦日）</div>' : '') +
       (c.question && c.question !== c.title ? '<div class="muted">占问：' + esc(c.question) + '</div>' : '') +
       hexLine + raw +
       (c.quote ? '<div class="guji-quote">原文：' + esc(c.quote) + '</div>' : '') +
@@ -614,7 +702,10 @@
         title: c.title || '',
         conclusion: c.conclusion || '',
         quote: c.quote || '',
-        toss: c.toss
+        toss: c.toss,
+        /* 原文若记了占卦当天的公历，就一起送进去，装出来的盘面上也印一行。
+         * 没有就送 null——绝不因为「不知道」去拿今天补一个。 */
+        solar: c.solar || null
       });
       box.hidden = true;
     };

@@ -645,6 +645,54 @@ async function launchBrowser() {
     afterLoad.split('\n')[0]);
   eq('装入后切到干支模式', await page.$eval('#gzCard', e => e.hidden), false);
 
+  /* ---------- G2. 古籍卦例的公历（王哥 2026-11-28：有则显示，没有则不显示） ----------
+   * 古籍原文多数只记「某月某日」干支，个别才写了占卦当天的公历。
+   * 两个方向都要验：带了 solar 要印出来、没带绝不能凭空补一个。 */
+  say('G2. 古籍卦例的公历');
+  const solCase = await page.evaluate(function () {
+    /* 直接调公开入口，避开翻页找一个恰好的条目（那本 215 例里只有 3 条写了公历） */
+    window.__lyLoadGujiCase({
+      monthZhi: '申', dayGZ: '丁丑', benGua: '地天泰', bianGua: '坎为水',
+      question: '冒烟：古籍公历', conclusion: '冒烟断语：此为公历用例，断语需够长以免影响后续断言',
+      solar: { y: 1979, m: 9, d: 7 }
+    });
+    return true;
+  });
+  await page.waitForTimeout(900);
+  const solPan = await page.evaluate(function () {
+    const lines = (document.getElementById('classicText') || {}).textContent.split('\n');
+    return {
+      solarLine: lines.filter(function (l) { return l.indexOf('阳历') >= 0; })[0] || '',
+      timeInfo: (document.getElementById('timeInfo') || {}).textContent || ''
+    };
+  });
+  ok('带公历的古籍卦例印出「阳历：1979年9月7日」',
+    solPan.solarLine.indexOf('1979年9月7日') >= 0, solPan.solarLine || '(空)');
+  /* 古籍只到日、不记时辰：绝不能印成「1979年9月7日 00:00」——
+   * 那等于宣称子夜占的，是凭空多出来的精度。 */
+  ok('只到日的不印假零点', solPan.solarLine.indexOf('00:00') < 0, solPan.solarLine);
+  ok('占时卡片注明来源是原文（不是「自截图读入」）',
+    solPan.timeInfo.indexOf('原文所记占卦日') >= 0 && solPan.timeInfo.indexOf('自截图读入') < 0,
+    solPan.timeInfo.slice(0, 90));
+
+  /* 反方向：不带 solar 的古籍卦例，盘面不许出现阳历那一行 */
+  await page.evaluate(function () {
+    window.__lyLoadGujiCase({
+      monthZhi: '酉', dayGZ: '丁亥', benGua: '山地剥', bianGua: '风山渐',
+      question: '冒烟：古籍无公历', conclusion: '冒烟断语：此为无公历的用例，盘面不该出现阳历那一行'
+    });
+  });
+  await page.waitForTimeout(900);
+  const noSolPan = await page.evaluate(function () {
+    const t = (document.getElementById('classicText') || {}).textContent;
+    return {
+      hasSolar: t.indexOf('阳历') >= 0,
+      timeInfo: (document.getElementById('timeInfo') || {}).textContent || ''
+    };
+  });
+  eq('没有公历的古籍卦例，盘面不出现阳历那一行', noSolPan.hasSolar, false);
+  eq('占时卡片也不出现阳历', noSolPan.timeInfo.indexOf('阳历') >= 0, false);
+
   /* ---------- H. 断语栏（凡排出卦象的界面都有；载入卦象也带出断语） ---------- */
   say('H. 断语栏');
   eq('结果页有断语栏', await page.$eval('#duanBox', e => e.hidden), false);

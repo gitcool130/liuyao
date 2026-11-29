@@ -396,7 +396,7 @@ function eq(name, got, want) {
   });
   eq('排盘后补的占问也落库了（不再是空串）', qSaved.q, '这单货能按时交付吗');
 
-  eq('全程无页面错误', errs.slice(0, 3), []);
+    eq('全程无页面错误', errs.slice(0, 3), []);
   await b.close();
 
   console.log('\n截图导入：' + pass + ' 项通过' + (fail ? '，' + fail + ' 项失败' : ''));

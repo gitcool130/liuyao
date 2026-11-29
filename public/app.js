@@ -371,6 +371,9 @@
   function gzSolarText() {
     const s = gzState.solar;
     if (!s) return '';
+    /* 只记到日的不印「00:00」：古籍卦例普遍只写某年某月某日，
+     * 补个零点等于宣称「子夜占的」，是凭空多出来的精度。 */
+    if (s.dateOnly) return s.y + '年' + s.m + '月' + s.d + '日';
     const p = function (n) { return (n < 10 ? '0' : '') + n; };
     return s.y + '年' + s.m + '月' + s.d + '日 ' + p(s.hh) + ':' + p(s.mm);
   }
@@ -406,15 +409,21 @@
     };
   }
 
-  /* 「2026年11月28日 13:18」→ {y,m,d,hh,mm}；认不出来返回 null。
+  /* 「2026年11月28日 13:18」→ {y,m,d,hh,mm}；「1979年9月7日」→ 带 dateOnly。
    * 与 ocr-paipan 的 readSolar 分开写：那边吃的是 OCR 全文，这里吃的是自己
-   * 写进库的规范文本（格式由 gzSolarText 固定），所以只需一种写法。 */
+   * 写进库的规范文本（格式由 gzSolarText 固定），所以只需这两种写法。 */
   function parseSolarText(txt) {
-    const m = String(txt || '').match(/(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2}):(\d{2})/);
+    const s = String(txt || '');
+    const m = s.match(/(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}):(\d{2}))?/);
     if (!m) return null;
-    const y = +m[1], mo = +m[2], d = +m[3], hh = +m[4], mm = +m[5];
+    const y = +m[1], mo = +m[2], d = +m[3];
+    /* 没有时分的（古籍只记到日）不能当 00:00 —— 标 dateOnly，显示时不印时刻。 */
+    const hasTime = m[4] != null && m[5] != null;
+    const hh = hasTime ? +m[4] : 0, mm = hasTime ? +m[5] : 0;
     if (!(y >= 1900 && y <= 2100) || mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mm > 59) return null;
-    return { y: y, m: mo, d: d, hh: hh, mm: mm };
+    const out = { y: y, m: mo, d: d, hh: hh, mm: mm };
+    if (!hasTime) out.dateOnly = true;
+    return out;
   }
 
   // 干支模式下的 #timeInfo：与公历模式同格式，但标注口径与旬空
@@ -429,7 +438,12 @@
     const solarTxt = gzSolarText();
     $('#timeInfo').innerHTML =
       (solarTxt
-        ? '<div class="muted">阳历 <b class="gz-hi">' + solarTxt + '</b>（自截图读入，仅作对照；四柱以干支为准）</div>'
+        /* 来源不同，话就不能写死：截图/文本导入的来自图，古籍卦例的来自原文。
+         * 只记到日的（古籍）也不说「时刻」。 */
+        ? '<div class="muted">阳历 <b class="gz-hi">' + solarTxt + '</b>' +
+          (gzState.solar && gzState.solar.dateOnly
+            ? '（原文所记占卦日，仅作对照；四柱以干支为准）'
+            : '（自截图读入，仅作对照；四柱以干支为准）') + '</div>'
         : '') +
       /* 「干支排盘」后面那个空格不能省：有阳历时后缀括号整段不出现，
        * 少了它就印成「干支排盘· 本卦」（真机第一版就是这么出去的）。 */
@@ -840,6 +854,12 @@
       ok = true;
     }
     if (!ok) return;
+    /* 古籍原文里若记了占卦当天的公历（guji-lib 的 solarOfCase 抽出来的），
+     * 挂上去让盘面照原样印一行；没有就置 null，不用今天的日子去补。
+     * 古籍只记到日、不记时辰，标 dateOnly——不印那个假的 00:00。 */
+    gzState.solar = (c.solar && c.solar.y)
+      ? { y: c.solar.y, m: c.solar.m, d: c.solar.d, hh: 0, mm: 0, dateOnly: true }
+      : null;
     if (typeof applyQuestionText === 'function') applyQuestionText(c.question || '');
     gzRefresh();
     computePan();
@@ -2197,7 +2217,12 @@
       // 干支口径：不能写「时间：2026-…（北京时间）」——四柱并非由公历推得，
       // 写公历会让人以为两者对得上（实际常常对不上，这正是干支排盘的用途）。
       // 例外：截图/文本导入的盘本来就带着图上印的阳历，照抄，并注明是原文。
-      if (pan.solarText) txt += '阳历：' + pan.solarText + '（截图原文，仅作对照）\n';
+      /* 例外：截图/文本导入的盘本来就带着图上印的阳历，古籍卦例也可能从原文
+       * 抽出占卦那天，照抄，并注明出处（截图的写截图，古籍的写原文）。 */
+      if (pan.solarText) {
+        txt += '阳历：' + pan.solarText +
+          (gzState.solar && gzState.solar.dateOnly ? '（原文所记占卦日，仅作对照）' : '（截图原文，仅作对照）') + '\n';
+      }
       txt += '时间：' + gzPillarText(pil) + '（干支排盘，不经公历换算；旬空' + pil.kongStr + '）\n';
     } else {
       txt += '时间：' + fmtDT(selectedDate) + '（北京时间；' + pil.yearGZ + '年 ' + pil.monthGZ + '月 ' + pil.dayGZ + '日 ' + pil.hourGZ + '时，旬空' + pil.kongStr + '）\n';
