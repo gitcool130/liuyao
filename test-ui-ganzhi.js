@@ -124,7 +124,7 @@ async function launchBrowser() {
   await page.click('#sideRail .tb-btn[data-k="home"]');
   await page.waitForTimeout(300);
   const modeBtns = await page.$$eval('#timeCard .btn-row .btn', e => e.map(x => x.textContent.trim()));
-  eq('占时区六种口径', modeBtns, ['公历时刻', '干支排盘', '数字卦', '报数卦', '时间卦', '电脑卦']);
+  eq('占时区六种口径', modeBtns, ['手动摇卦', '干支排盘', '数字卦', '报数卦', '时间卦', '电脑卦']);
 
   // 数字卦：7 与 11 → 上艮下离 = 山火贲，18 除 6 尽 → 6 爻动 → 之 地火明夷
   await page.click('#btnModeNum');
@@ -157,7 +157,10 @@ async function launchBrowser() {
   await page.click('#c4Go');
   await page.waitForTimeout(900);
   ok('时间卦出了盘面', await page.$eval('#panCard', e => e.hidden) === false);
-  const tOne = await page.$eval('#classicText', e => (e.textContent || '').split('\n')[1] || '');
+  const tOne = await page.$eval('#classicText', e => {
+    const ls = (e.textContent || '').split('\n');
+    return ls.find(l => /宫：/.test(l)) || ls[1] || '';
+  });
   ok('时间卦的盘有宫名', /宫：/.test(tOne), tOne);
 
   // 电脑卦：随机，两次不同
@@ -165,10 +168,10 @@ async function launchBrowser() {
   await page.waitForTimeout(300);
   await page.click('#c4Go');
   await page.waitForTimeout(700);
-  const r1 = await page.$eval('#classicText', e => (e.textContent || '').split('\n')[1] || '');
+  const r1 = await page.$eval('#classicText', e => (e.textContent || '').split('\n').find(l => /宫：/.test(l)) || '');
   await page.click('#c4Go');
   await page.waitForTimeout(700);
-  const r2 = await page.$eval('#classicText', e => (e.textContent || '').split('\n')[1] || '');
+  const r2 = await page.$eval('#classicText', e => (e.textContent || '').split('\n').find(l => /宫：/.test(l)) || '');
   ok('电脑卦两次结果不同（真随机）', r1 !== r2, r1 + ' vs ' + r2);
   ok('电脑卦出了盘面', await page.$eval('#panCard', e => e.hidden) === false);
 
@@ -439,11 +442,15 @@ async function launchBrowser() {
     return !!(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
   }));
 
+  /* 首行可能是「阳历：…」（手动摇卦自带占卦时刻），所以按内容找「干支：」
+   * 那一行，不写死行号——手动摇卦加公历后这里正是最先被写死下标坑到的地方。 */
   const classic = await page.$eval('#classicText', e => e.textContent);
   const cLines = classic.split('\n');
-  ok('古籍版式首行为干支', /^干支：/.test(cLines[0] || ''), cLines[0]);
-  ok('古籍版式第二行为宫名卦名', /宫：/.test(cLines[1] || ''), cLines[1]);
-  ok('古籍版式第三行为四列表头', /六神　伏　　神/.test(cLines[2] || ''), cLines[2]);
+  const findLine = (re, from) => cLines.slice(from || 0).findIndex(l => re.test(l));
+  const iGz = findLine(/^干支：/);
+  ok('古籍版式有干支行', iGz >= 0, (cLines[0] || '').slice(0, 40));
+  ok('干支行在其后一行为宫名卦名', /宫：/.test(cLines[iGz + 1] || ''), cLines[iGz + 1]);
+  ok('再下一行为四列表头', /六神　伏　　神/.test(cLines[iGz + 2] || ''), cLines[iGz + 2]);
   ok('古籍版式六爻齐全', cLines.length >= 9, 'lines=' + cLines.length);
   ok('古籍版式标出世应', /世|应/.test(classic));
   ok('古籍版式含旬空', /旬空/.test(classic));
@@ -585,8 +592,14 @@ async function launchBrowser() {
   eq('公历口径也默认展开古籍版式', await page.$eval('#classicBox', e => e.hidden), false);
   eq('公历口径默认收起卦象表格', await page.$eval('#panBody', e => e.hidden), true);
   const dText = await page.$eval('#classicText', e => e.textContent);
-  ok('公历口径古籍版式首行为干支', /^干支：/.test((dText.split('\n')[0] || '').trim()),
-    (dText.split('\n')[0] || '').slice(0, 40));
+  /* 手动摇卦口径现在自带「阳历：…」行，所以不能要求它必须在首行 */
+  const dLines = dText.split('\n');
+  const iGz2 = dLines.findIndex(l => /^干支：/.test(l));
+  ok('公历口径古籍版式有干支行', iGz2 >= 0, (dLines[0] || '').slice(0, 40));
+  const dSolar = dLines[0] || '';
+  ok('公历口径盘面印出占卦公历（阳历：…）', /^阳历：(19|20)\d{2}年/.test(dSolar.trim()), dSolar);
+  ok('公历口径的阳历行标明是「占卦时刻」', dSolar.indexOf('占卦时刻') >= 0, dSolar);
+  ok('公历口径的行首顺序：阳历在干支之前', iGz2 > 0, '干支在第 ' + (iGz2 + 1) + ' 行');
   eq('开关文案为「卦象表格」', (await page.$eval('#btnClassic', e => e.textContent)).trim(), '卦象表格');
 
   /* ---------- E. 古籍卦例库 → 装入排盘 ---------- */

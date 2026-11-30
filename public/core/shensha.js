@@ -77,6 +77,37 @@
     return ZHI[(monthZhi + 11) % 12];
   }
 
+  /* 大煞：按「月令巡察」查（择日书及部分六爻避忌法，王哥 2026-11-30 提供）。
+   * 正月戌、二月巳、三月午、四月未、五月寅、六月卯、
+   * 七月辰、八月亥、九月子、十月丑、十一月申、十二月酉。
+   *
+   * 注意「月」是农历月序，对应月建：正月＝寅月（索引 2），依次推。
+   * 它跟上面那些「按日支三合组」的神煞**不同源**——只由月建决定，
+   * 与日辰无关；取用也一样：看这个支落在本卦哪一爻。 */
+  const DA_SHA = {
+    2: '戌',   // 正月 · 寅
+    3: '巳',   // 二月 · 卯
+    4: '午',   // 三月 · 辰
+    5: '未',   // 四月 · 巳
+    6: '寅',   // 五月 · 午
+    7: '卯',   // 六月 · 未
+    8: '辰',   // 七月 · 申
+    9: '亥',   // 八月 · 酉
+    10: '子',  // 九月 · 戌
+    11: '丑',  // 十月 · 亥
+    0: '申',   // 十一月 · 子
+    1: '酉'    // 十二月 · 丑
+  };
+  /* 农历月序文案（「正月」而不是「寅月」）：这是择日书的叫法，
+   * 用户在界面上要看到的是「按月令巡察」那一套。 */
+  const LUNAR_MONTH_NAME = {
+    2: '正月', 3: '二月', 4: '三月', 5: '四月', 6: '五月', 7: '六月',
+    8: '七月', 9: '八月', 10: '九月', 11: '十月', 0: '十一月', 1: '十二月'
+  };
+  function daSha(monthZhi) {
+    return DA_SHA[monthZhi] || null;
+  }
+
   /* ---------- 卦身 ----------
    * 阳世从子起、阴世从午起，自初爻向上数至世爻之位，所得地支即卦身。
    * 口诀：「阳世则从子月起，阴世则从午月生，俱从初爻数至世，便知何月为卦身」 */
@@ -117,13 +148,15 @@
     const group = SANHE_GROUP[ZHI[dayZhiIdx]];
 
     const out = [];
-    const push = function (name, zhiList, basis) {
+    const push = function (name, zhiList, basis, opt) {
       if (!zhiList || !zhiList.length) return;
       const onLines = [];
       pan.lines.forEach(function (L) {
         if (zhiList.indexOf(L.zhi) >= 0) onLines.push(L.pos + 1);
       });
-      out.push({ name: name, zhi: zhiList, wx: ZHI_WX[ZHI.indexOf(zhiList[0])], onLines: onLines, basis: basis });
+      const item = { name: name, zhi: zhiList, wx: ZHI_WX[ZHI.indexOf(zhiList[0])], onLines: onLines, basis: basis };
+      if (opt && opt.xiong) item.xiong = true;   // 凶煞：界面上整项红字（不只标命中那一个字）
+      out.push(item);
     };
 
     if (group) {
@@ -141,6 +174,17 @@
       push('天医', [tianyi(monthZhiIdx)], '月建' + ZHI[monthZhiIdx] + '退一位');
       push('灾煞', [BY_GROUP.灾煞[group]], '日支' + dayZhi);
       push('谋星', [BY_GROUP.谋星[group]], '日支' + dayZhi);
+    }
+
+    /* 大煞按月支查（不随日辰变），所以放在 if (group) 之外——
+     * 日支认不出来时，别的三合煞可以缺，月令这一项仍该照常给出。
+     * 标 xiong：这是起卦避忌的说法，界面上整项红字，不跟吉神混成一片。 */
+    const ds = daSha(monthZhiIdx);
+    if (ds) {
+      push('大煞', [ds],
+        '月令巡察：' + (LUNAR_MONTH_NAME[monthZhiIdx] || ZHI[monthZhiIdx] + '月') +
+        '（' + ZHI[monthZhiIdx] + '月建）见' + ds,
+        { xiong: true });
     }
 
     const gs = guaShenOf(pan);
@@ -183,6 +227,6 @@
     compute: compute,
     toText: toText,
     guaShenOf: guaShenOf,
-    _internals: { SANHE_GROUP: SANHE_GROUP, BY_GROUP: BY_GROUP, LU: LU, GUIREN: GUIREN, WENCHANG: WENCHANG, YANGREN: YANGREN, tianxi: tianxi, tianyi: tianyi, KE: KE, SHENG: SHENG }
+    _internals: { SANHE_GROUP: SANHE_GROUP, BY_GROUP: BY_GROUP, LU: LU, GUIREN: GUIREN, WENCHANG: WENCHANG, YANGREN: YANGREN, tianxi: tianxi, tianyi: tianyi, daSha: daSha, DA_SHA: DA_SHA, LUNAR_MONTH_NAME: LUNAR_MONTH_NAME, KE: KE, SHENG: SHENG }
   };
 })(typeof window !== 'undefined' ? window : globalThis);

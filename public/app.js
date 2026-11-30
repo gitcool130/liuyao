@@ -148,8 +148,8 @@
     return w.y + '-' + p(w.m) + '-' + p(w.d) + ' ' + p(w.h) + ':' + p(w.min);
   }
   function renderTime() {
-    // 干支排盘口径下没有公历时刻可显示，改由干支摘要顶替（#dtInput 保持原值不动，
-    // 切回公历模式时 renderTime 会重新按 selectedDate 填回）
+    // 干支排盘口径下没有公历可显示，改由干支摘要顶替（#dtInput 保持原值不动，
+    // 切回手动摇卦时 renderTime 会重新按 selectedDate 填回）
     if (castMode === 'ganzhi') { renderGzTime(); return; }
     const pil = C.fourPillars(selectedDate);
     $('#timeInfo').innerHTML =
@@ -180,7 +180,7 @@
   /* ============================================================
    * 干支排盘（castMode = 'ganzhi'）
    *
-   * 与「公历时刻」并列的第二种起卦口径：四柱不再由节气表推算，改由用户
+   * 与「手动摇卦」并列的第二种起卦口径：四柱不再由节气表推算，改由用户
    * 直接指定「年／月建／日辰／时辰」；六爻则由「本卦」+「变卦」两张卦名确定。
    * 古籍只记「某卦之某卦」，动爻信息本就编码在两卦的位差里——本卦与变卦
    * 逐位比对，不同的位就是动爻，不必让用户逐爻点阴阳。
@@ -378,11 +378,34 @@
     return s.y + '年' + s.m + '月' + s.d + '日 ' + p(s.hh) + ':' + p(s.mm);
   }
 
+  /* 阳历行的出处文案。挂到盘上（p.solarSrc），不读全局 gzState——
+   * 三种来源共存，「这行日期是占卦那一刻 / 图上抄的 / 古籍原文的」
+   * 必须跟着盘走，不能靠当时页面上还剩下什么状态去猜。 */
+  const SOLAR_SRC_TEXT = {
+    manual: '占卦时刻',
+    shot: '截图原文，仅作对照',
+    guji: '原文所记占卦日，仅作对照'
+  };
+
   /* 把阳历时刻挂到这张盘上（不是全局读 gzState）：盘一旦排出，就是自洽的快照，
    * 复制文本、画板画图、存库都从 p 上取，不会因为后来改了干支而错位。 */
   function withSolar(p) {
-    if (p && gzState.solar) p.solarText = gzSolarText();
+    if (p && gzState.solar) {
+      p.solarText = gzSolarText();
+      /* dateOnly＝古籍只记到日；否则来自截图/文本导入 */
+      p.solarSrc = gzState.solar.dateOnly ? 'guji' : 'shot';
+    }
     return p;
+  }
+
+  /* 公历口径（手动摇卦）的阳历文本：直接从 selectedDate 出，年月日时齐全。
+   * 与 gzSolarText 分开写，是因为那一份读的是 gzState.solar（干支面板上
+   * 从截图/古籍带进来的那个日期），两者来源不同，不能互相借用。 */
+  function solarTextOfDate(dt) {
+    if (!dt) return '';
+    const w = wallOf(dt);
+    const p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return w.y + '年' + w.m + '月' + w.d + '日 ' + p(w.h) + ':' + p(w.min);
   }
 
   /* 存库时把阳历并进 pillars 字段：「干支 丙午年 己亥月 乙未日 ／ 阳历 2026年11月28日 13:18」。
@@ -745,7 +768,13 @@
       applyPan(withSolar(C.paipan(gzVals(), null, { pillars: gzPillars() })));
       return;
     }
-    applyPan(C.paipan(records.map(function (r) { return r.val; }), selectedDate));
+    /* 手动摇卦（以及四种快捷起卦）自带公历时刻：挂到盘上，版式里印出来、
+     * 存库时并进 pillars。此前只有干支口径才有这一行，手摇的盘存进库里
+     * 就只剩四柱，再装入便看不出是哪一天占的（王哥 2026-11-30 提的）。 */
+    const p = C.paipan(records.map(function (r) { return r.val; }), selectedDate);
+    p.solarText = solarTextOfDate(selectedDate);
+    p.solarSrc = 'manual';
+    applyPan(p);
   }
 
   // ---------- 干支排盘交互 ----------
@@ -969,22 +998,25 @@
   function shenshaLine(ss) { return shenshaItems(ss).join('、'); }
 
   /* 富文本版：命中的地支（落在本卦某爻上）用朱红加粗标出来——
-   * 「这个神煞到底在不在卦里」一眼就知道，比给一串干支有用得多。 */
+   * 「这个神煞到底在不在卦里」一眼就知道，比给一串干支有用得多。
+   * 凶煞（it.xiong，目前是「大煞」）整项红字：这类是起卦避忌，
+   * 不管落在哪一爻都要看见，不该因为没命中就退回黑字。 */
   function shenshaHTML(ss, escFn) {
     if (!ss) return '';
     const seg = [];
-    const one = function (label, zhiList, onLines, basis) {
+    const one = function (label, zhiList, onLines, basis, xiong) {
       const has = onLines && onLines.length;
       const z = zhiList.map(function (z2) {
-        return has && zhiList.length === 1 ? '<span class="ss-hit">' + z2 + '</span>' : z2;
+        return (has && zhiList.length === 1) ? '<span class="ss-hit">' + z2 + '</span>' : z2;
       }).join('');
-      seg.push('<b>' + escFn(label) + '</b>' + z +
-        (has ? '<span class="ss-hit">(' + onLines.map(function (n) { return LINE_POS[n - 1] || n; }).join('') + ')</span>' : ''));
+      const body = '<b>' + escFn(label) + '</b>' + z +
+        (has ? '<span class="ss-hit">(' + onLines.map(function (n) { return LINE_POS[n - 1] || n; }).join('') + ')</span>' : '');
+      seg.push(xiong ? '<span class="ss-xiong">' + body + '</span>' : body);
     };
     if (ss.guaShen) seg.push('<b>卦身</b>' + ss.guaShen.zhi);
     if (ss.xiangGui.length) seg.push('<b>香闺</b>' + ss.xiangGui.join(''));
     if (ss.chuangZhang.length) seg.push('<b>床帐</b>' + ss.chuangZhang.join(''));
-    ss.list.forEach(function (it) { one(it.name, it.zhi, it.onLines, it.basis); });
+    ss.list.forEach(function (it) { one(it.name, it.zhi, it.onLines, it.basis, it.xiong); });
     return seg.join('　');
   }
 
@@ -1000,10 +1032,15 @@
     const rows = [];                       // 每行是「段数组」：{t: 文本, cls: 样式名}
     const flat = function (txt) { rows.push([{ t: txt }]); };
 
-    /* 0) 阳历时刻：只有「从截图/文本导入」的盘才有（p.solarText），
-     * 手选干支排盘、古籍卦例都没有这一行——版式与旧版逐字相同，回归不受影响。
-     * 放在干支行之前，与截图上「时间: 阳历…」的位置一致，便于对勘。 */
-    if (p.solarText) flat('阳历：' + p.solarText);
+    /* 0) 阳历：三种来源共用这一行，但出处文案各不相同——
+     *   ① 手动摇卦：selectedDate 本身就是占卦那一刻，写「占卦时刻」；
+     *   ② 截图/文本导入：图上印的那一行，写「截图原文」；
+     *   ③ 古籍卦例：原文只记到日（dateOnly），写「原文所记占卦日」。
+     * 必须在干支**之前**：与截图上「时间: 阳历…」的位置一致，便于逐字对勘。
+     * 所以古籍版式首行可能是「阳历：」，断言别写死行号。 */
+    if (p.solarText) {
+      flat('阳历：' + p.solarText + '（' + (SOLAR_SRC_TEXT[p.solarSrc] || SOLAR_SRC_TEXT.shot) + '）');
+    }
 
     // 1) 干支 + 旬空 + 占问
     let head = '干支：';
@@ -1601,7 +1638,7 @@
      * 排盘本身不用它——四柱已由干支指定，绝不由阳历反推（两个 App 的历法
      * 常有一两天差，一反推就把原盘的日辰改掉了）。它只干两件事：
      *   ① 在盘面上照原样显示出来，方便跟截图逐字对勘；
-     *   ② 顺手把 selectedDate 拨到这个时刻，切「公历时刻」时不必再手改。
+     *   ② 顺手把 selectedDate 拨到这个时刻，切「手动摇卦」时不必再手改。
      * res.solar 为空（图上就没印阳历）时置 null，别把上一张图的时刻留在这儿。 */
     gzState.solar = res.solar
       ? { y: res.solar.y, m: res.solar.m, d: res.solar.d, hh: res.solar.hh, mm: res.solar.mm }
@@ -2220,11 +2257,16 @@
       /* 例外：截图/文本导入的盘本来就带着图上印的阳历，古籍卦例也可能从原文
        * 抽出占卦那天，照抄，并注明出处（截图的写截图，古籍的写原文）。 */
       if (pan.solarText) {
-        txt += '阳历：' + pan.solarText +
-          (gzState.solar && gzState.solar.dateOnly ? '（原文所记占卦日，仅作对照）' : '（截图原文，仅作对照）') + '\n';
+        txt += '阳历：' + pan.solarText + '（' + (SOLAR_SRC_TEXT[pan.solarSrc] || SOLAR_SRC_TEXT.shot) + '）\n';
       }
       txt += '时间：' + gzPillarText(pil) + '（干支排盘，不经公历换算；旬空' + pil.kongStr + '）\n';
     } else {
+      /* 手动摇卦：公历就是占卦那一刻，所以它既是「时间」也是「阳历」。
+       * 阳历那一行照样单列出来，跟古籍版式上的行保持一一对应
+       * （复制/分享出去的文本与屏幕上看到的必须是同一份）。 */
+      if (pan.solarText) {
+        txt += '阳历：' + pan.solarText + '（' + (SOLAR_SRC_TEXT[pan.solarSrc] || '占卦时刻') + '）\n';
+      }
       txt += '时间：' + fmtDT(selectedDate) + '（北京时间；' + pil.yearGZ + '年 ' + pil.monthGZ + '月 ' + pil.dayGZ + '日 ' + pil.hourGZ + '时，旬空' + pil.kongStr + '）\n';
     }
     if (pil.outOfTable) txt += '注：该年超出节气时刻表覆盖范围（1900–2100），月柱与年柱按典型交节日近似（±2 日以内），日柱与时柱为精确值。\n';
@@ -3986,10 +4028,13 @@
     return {
       id: castId,
       datetime: isGz ? ('干支 ' + gzPillarText(pil)) : fmtDT(selectedDate),
-      /* 阳历（截图/文本导入才有）并在 pillars 里存：不入新列、走既有字段，
-       * 详见 pillarsForStore 的注释。公历口径本来就把时刻写进 datetime，不必拼。 */
-      pillars: isGz ? pillarsForStore(pil, pan.solarText)
-        : (pil.yearGZ + '年 ' + pil.monthGZ + '月 ' + pil.dayGZ + '日 ' + pil.hourGZ + '时'),
+      /* 阳历一律并进 pillars（「干支 … ／ 阳历 …」）：不入新列、走既有字段，
+       * 详见 pillarsForStore 的注释。
+       * 两种口径都要拼——原来只在干支口径下拼，手摇的盘落库后只剩四柱，
+       * 再装入就看不出是公历哪天占的（王哥 2026-11-30 提的）。
+       * datetime 里虽然也有公历，但它是「创建/起卦那条路」的字段，
+       * 干支盘根本不用它；统一进 pillars，还原时只有一条路可走。 */
+      pillars: pillarsForStore(pil, pan.solarText || solarTextOfDate(selectedDate)),
       // 卦例库统一存「标签｜原文」：原先固定类存的是整条选项文案
       // （「求财 · 买卖 · 财物 · 妻（男测婚姻）」），既长又丢用户原话。
       question: currentQuestion(),
@@ -4839,7 +4884,15 @@
       timeMode = 'backfill';
       timeLocked = false;
       lockedDate = null;
-      selectedDate = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+      /* 手动摇卦存的记录，公历有两处：datetime（起卦那一刻）与 pillars 里的
+       * 「／ 阳历 …」。**以 pillars 为准**——它是盘面自己的快照，
+       * 而 datetime 只是起卦入口的字段；两者万一不一致，信盘面。
+       * 旧记录 pillars 里没有阳历，就退回 datetime（行为与旧版一致）。 */
+      const split2 = splitPillarsText(pilText);
+      const so = parseSolarText(split2.solarText);
+      selectedDate = so
+        ? C.dateOfWall({ y: so.y, m: so.m, d: so.d, h: so.hh, min: so.mm })
+        : new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
       records = toss.map(function (v) {
         return { coins: coinsFromVal(v), backs: 0, val: v, mode: 'restore' };
       });

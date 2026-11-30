@@ -502,12 +502,19 @@
   .pan-ss-line { color: var(--ink-light); }
   .pan-ss-line b { color: var(--gold); font-weight: 600; }
   .pan-ss-line .ss-hit { color: var(--cinnabar-dark); font-weight: 600; }
+  /* 凶煞（大煞）：整项朱红，不管落在哪一爻都看得见——这是起卦避忌，
+   * 不是「命中才标」的那类神煞。 */
+  .pan-ss-line .ss-xiong, .pan-ss-line .ss-xiong b, .pan-ss-line .ss-xiong .ss-hit {
+    color: var(--cinnabar-dark); font-weight: 700;
+  }
   .pan-ss-box {
     margin-top: 6px; font-size: 12.5px; line-height: 1.9; color: var(--ink-light);
     padding: 6px 9px; background: #fbf8f0; border: 1px solid var(--line); border-radius: 6px;
   }
   .pan-ss-box b { color: var(--gold); font-weight: 600; letter-spacing: 1px; }
   .pan-ss-box .ss-hit { color: var(--cinnabar-dark); font-weight: 600; }
+  /* 凶煞同上：表格版里也整项朱红（含名称），与古籍版式口径一致 */
+  .pan-ss-box .ss-xiong { color: var(--cinnabar-dark); font-weight: 700; }
   .pan-text .gzc-kong { color: var(--cinnabar); font-weight: 600; }
   /* 与卦象表格 .gzp-po 同色同线型（#b3261e + 点线），两版对看时规则一致；
      加粗实测不改列宽（pre 的 scrollWidth 前后都是 1014px），四列不会因此错位 */
@@ -648,7 +655,7 @@
   <section class="card" id="timeCard">
     <h2>占时</h2>
     <div class="btn-row" style="justify-content:flex-start;margin-bottom:12px">
-      <button class="btn primary" id="btnModeDate" title="按公历时刻起卦：四柱由节气表自动推算">公历时刻</button>
+      <button class="btn primary" id="btnModeDate" title="手动摇卦：钉下占卦的公历时刻（年月日时），四柱由节气表自动推算">手动摇卦</button>
       <button class="btn ghost" id="btnModeGz" title="直接指定年月建日辰时辰，不经公历——复现古籍卦例、复盘他人卦例用">干支排盘</button>
       <span class="mode-sep"></span>
       <button class="btn ghost" id="btnModeNum" title="两个数字起卦：数一取上卦、数二取下卦，合数除六取动爻">数字卦</button>

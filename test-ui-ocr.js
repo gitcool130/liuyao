@@ -396,7 +396,109 @@ function eq(name, got, want) {
   });
   eq('排盘后补的占问也落库了（不再是空串）', qSaved.q, '这单货能按时交付吗');
 
-    eq('全程无页面错误', errs.slice(0, 3), []);
+  /* ---------- 手动摇卦：盘面印公历、存库带上、再装入还在 ----------
+   * 王哥 2026-11-30：「请将占时下的『公历时刻』重命名为『手动摇卦』
+   * 并保存和显示公历日期」。原来是纯手摇的盘只印干支，存进库就不知道是哪天占的。 */
+  console.log('\n手动摇卦 · 公历日期');
+  await page.click('#sideRail .tb-btn[data-k="home"]');
+  await page.waitForTimeout(400);
+  await page.click('#btnModeDate');            // 手动摇卦口径
+  await page.waitForTimeout(400);
+  ok('口径按钮文案已改成「手动摇卦」',
+    (await page.$eval('#btnModeDate', e => e.textContent.trim()) === '手动摇卦'),
+    await page.$eval('#btnModeDate', e => e.textContent.trim()));
+
+  /* 补录模式下时间可改，钉一个确定的时刻——用「此刻」也可以，但断言要能算出来 */
+  await page.evaluate(function () {
+    const b = document.getElementById('btnTimeMode');
+    if (b && b.textContent.indexOf('切换补录') >= 0) b.click();
+  });
+  await page.waitForTimeout(300);
+  await page.fill('#dtInput', '2026-11-30T18:30');
+  await page.evaluate(function () {
+    document.getElementById('dtInput').dispatchEvent(new Event('change', { bubbles: true }));
+    document.getElementById('dtInput').dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForTimeout(400);
+
+  /* 手摇六爻：每次「摇卦」(#btnRandom) 再「落爻」(#btnConfirm)。
+   * 注意现场摇卦模式首摇即锁时刻，所以上面先切补录模式把时间钉死。 */
+  for (let k = 0; k < 6; k++) {
+    await page.click('#btnRandom');
+    await page.waitForTimeout(240);
+    await page.click('#btnConfirm');
+    await page.waitForTimeout(240);
+  }
+  await page.waitForTimeout(600);
+
+  const mPan = await page.evaluate(function () {
+    const ls = (document.getElementById('classicText') || {}).textContent.split('\n');
+    return {
+      solar: ls.filter(function (l) { return l.indexOf('阳历：') >= 0; })[0] || '',
+      head: ls.filter(function (l) { return l.indexOf('干支：') >= 0; })[0] || '',
+      first: (ls[0] || '')
+    };
+  });
+  ok('手动摇卦的盘面印出公历日期（2026年11月30日 18:30）',
+    /阳历：2026年11月30日 18:30/.test(mPan.solar), mPan.solar || '(空)');
+  ok('阳历行注明是「占卦时刻」', mPan.solar.indexOf('占卦时刻') >= 0, mPan.solar);
+  ok('阳历行排在干支之前', mPan.first.indexOf('阳历：') === 0, mPan.first.slice(0, 40));
+
+  await page.evaluate(function () {
+    const q = document.getElementById('castQuestion');
+    if (q) { q.value = '手摇公历用例'; q.dispatchEvent(new Event('input', { bubbles: true })); }
+  });
+  await page.waitForTimeout(300);
+  await page.click('#btnSave');
+  await page.waitForTimeout(1800);
+
+  const mSaved = await page.evaluate(function () {
+    const a = JSON.parse(window.__files['卦例库.json'] || '[]');
+    const r = a.filter(function (x) { return String(x.question || '').indexOf('手摇公历用例') >= 0; })[0] || {};
+    return { pil: r.pillars, dt: r.datetime, hex: r.hex };
+  });
+  ok('手摇的盘存库时也把公历并进 pillars',
+    String(mSaved.pil).indexOf('／ 阳历 2026年11月30日 18:30') >= 0, mSaved.pil);
+  ok('pillars 仍没超云端上限 80 字', String(mSaved.pil).length <= 80, String(mSaved.pil).length);
+
+  /* 再装入：先切到干支口径把盘面清掉，再回公历口径从库装入 */
+  /* 清场判据用「结果卡收起」：切口径只把 #panCard 隐藏，不会清空 #classicText
+   * （那是上一张盘的快照，留着无害）。拿文本去判会误报——第一版就这么写的。 */
+  await page.evaluate(function () { document.getElementById('btnModeGz').click(); });
+  await page.waitForTimeout(400);
+  eq('切干支后结果卡收起（旧盘已作废）',
+    await page.evaluate(function () {
+      return document.getElementById('panCard').hidden;
+    }), true);
+
+  await page.evaluate(function () { document.getElementById('btnModeDate').click(); });
+  await page.waitForTimeout(400);
+  await page.click('#sideRail .tb-btn[data-k="lib"]');
+  await page.waitForTimeout(500);
+  await page.click('#btnLib');
+  await page.waitForTimeout(1500);
+  await page.evaluate(function () {
+    const inLib = Array.from(document.querySelectorAll('#libList .lib-item'))
+      .filter(function (e) { return e.innerText.indexOf('手摇公历用例') >= 0; })[0];
+    if (inLib) {
+      const b = inLib.querySelector('.lib-load[data-restore]');
+      if (b) b.click();
+    }
+  });
+  await page.waitForTimeout(1800);
+  const mBack = await page.evaluate(function () {
+    const ls = (document.getElementById('classicText') || {}).textContent.split('\n');
+    return {
+      solar: ls.filter(function (l) { return l.indexOf('阳历：') >= 0; })[0] || '',
+      head: ls.filter(function (l) { return l.indexOf('干支：') >= 0; })[0] || ''
+    };
+  });
+  ok('再装入后盘面公历还在（2026年11月30日 18:30）',
+    /2026年11月30日 18:30/.test(mBack.solar), mBack.solar || '(空)');
+  ok('再装入后四柱照旧（乙未日之外按手摇实际盘，只要求有干支行）',
+    mBack.head.indexOf('干支：') >= 0, mBack.head);
+
+  eq('全程无页面错误', errs.slice(0, 3), []);
   await b.close();
 
   console.log('\n截图导入：' + pass + ' 项通过' + (fail ? '，' + fail + ' 项失败' : ''));
