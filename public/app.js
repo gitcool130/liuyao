@@ -927,11 +927,26 @@
    */
   let showClassic = false;
 
-  function hexTag(p, name) {
+  /* 卦型标记只描述「某一个卦画」，必须按那个卦自己的六爻去算。
+   *
+   * 旧版签名是 hexTag(p)，p 是整张盘；而盘上 isLiuChong / isLiuHe / soul
+   * 三个字段（paipan.js:183）全部由**本卦** benBits 算出来，压根没有变卦的份。
+   * 两处调用又都把同一个 p 传给了变卦那一段，于是变卦一律继承本卦的标记：
+   *   兑为泽(六冲) 之 水雷屯(六冲)   ← 水雷屯坎宫二世，三对不冲也不合，凭空多个「六冲」
+   * 本卦若是六合（天地否、地天泰…），变卦也会跟着挂「六合」，同理皆错。
+   *
+   * 六冲十卦（八纯＋天雷无妄＋雷天大壮）、六合八卦（泰否复豫节困贲旅）
+   * 与游魂归魂的判定口径仍在 paipan.js，这里只负责「拿哪个卦画去问」。
+   *
+   * bits6：自下而上 6 项，1=阳 0=阴。传 null/长度不符时返回空串（静卦无变卦）。
+   */
+  function hexTag(bits6) {
+    if (!bits6 || bits6.length !== 6) return '';
     const t = [];
-    if (p.isLiuChong) t.push('六冲');
-    if (p.isLiuHe) t.push('六合');
-    if (p.soul === '游魂' || p.soul === '归魂') t.push(p.soul);
+    if (LY.chongGua(bits6)) t.push('六冲');
+    if (LY.heGua(bits6)) t.push('六合');
+    const soul = LY.soulGua(bits6);
+    if (soul) t.push(soul);
     return t.length ? '(' + t.join('·') + ')' : '';
   }
 
@@ -1053,8 +1068,8 @@
     flat(head);
 
     // 2) 宫名 + 卦名（含卦型），有变卦则并列
-    let gong = p.palace + '宫：' + p.benName + hexTag(p);
-    if (p.hasBian) gong += '　之　' + p.bianPalace + '宫：' + p.bianName + hexTag(p);
+    let gong = p.palace + '宫：' + p.benName + hexTag(p.benBits);
+    if (p.hasBian) gong += '　之　' + p.bianPalace + '宫：' + p.bianName + hexTag(p.bianBits);
     flat(gong);
 
     /* 2.5) 神煞（开关打开才出；关着时文本与旧版逐字相同，古籍回归不受影响）
@@ -1307,8 +1322,8 @@
       if (pil.hourGZ) head += '  ' + pil.hourGZ + '时';
       head += '　(旬空：' + pil.kongStr + ')';
       if (q) head += '　占问：' + q;
-      let gongLine = pan.palace + '宫：' + pan.benName + hexTag(pan);
-      if (pan.hasBian) gongLine += '　之　' + pan.bianPalace + '宫：' + pan.bianName + hexTag(pan);
+      let gongLine = pan.palace + '宫：' + pan.benName + hexTag(pan.benBits);
+      if (pan.hasBian) gongLine += '　之　' + pan.bianPalace + '宫：' + pan.bianName + hexTag(pan.bianBits);
       headHtml = (pan.solarText ? '<div class="meta-line gz-solar">阳历 ' + esc(pan.solarText) + '</div>' : '') +
         '<div class="meta-line gz-meta">' + head + '</div>' +
         '<div class="hex-title gz-title">' + gongLine + '</div>';

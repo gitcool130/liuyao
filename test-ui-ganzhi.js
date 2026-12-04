@@ -803,8 +803,22 @@ async function launchBrowser() {
   if (has16) {
     await page.evaluate(() => document.querySelector('#lnGrid td[data-d="16"]').click());
     await page.waitForTimeout(300);
-    ok('点某天后常驻行换成该日', (await page.$eval('#lnToday', e => e.innerText)).indexOf('11月16日') >= 0,
-      await page.$eval('#lnToday', e => e.innerText));
+    /* 期望日期从**当前显示的年月**推出来，不许写死「11月16日」——
+     * 这断言原来钉在 11 月，一到 12 月必然红（2026-12-04 实跑就红了一条）。
+     * 网格里 td[data-d] 是当月日号，月份以 #lnTitle / 常驻行为准。 */
+    const wantDay = await page.evaluate(() => {
+      /* 从今天那一格反推年月：today 格子带 data-d，再读 #lnToday 里的公历年月 */
+      const t = (document.getElementById('lnToday') || {}).innerText || '';
+      const m = t.match(/(\d{4})年(\d+)月(\d+)日/);
+      if (!m) return null;
+      /* 点 16 号后，常驻行应显示同一个年月、日号为 16 */
+      return { y: +m[1], mo: +m[2] };
+    });
+    const lnAfter = await page.$eval('#lnToday', e => e.innerText);
+    const okDay = wantDay
+      ? new RegExp(wantDay.mo + '月16日').test(lnAfter)
+      : /月16日/.test(lnAfter);
+    ok('点某天后常驻行换成该日', okDay, lnAfter);
     eq('该日格子被选中', await page.$$eval('#lnGrid td.on', e => e.length), 1);
   }
 

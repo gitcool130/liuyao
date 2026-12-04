@@ -17,6 +17,7 @@
  * 运行：node test-gua-types.js　（npm run test:types）
  * ============================================================ */
 const C = require('./core.js');
+const fs = require('fs');
 
 let pass = 0, fail = 0;
 function eq(name, got, want) {
@@ -198,14 +199,141 @@ MUTS.forEach(function (m) {
 C.chongGua = orig.chongGua; C.heGua = orig.heGua; C.soulGua = orig.soulGua;
 eq('变异后已还原实现', stdMismatches(), 0);
 
-// ---------- 九、已实测的等价性质（解释第八节为何不收「只查一对」类变异） ----------
-// 本纳甲体系下，内卦与外卦的纳支对应是刚性的：初-四一旦相冲/相合，二-五、三-六自动成立。
+// ---------- 九、已实测的等价性质（解释第八节为何不收「只查一对」类变异） ----------// 本纳甲体系下，内卦与外卦的纳支对应是刚性的：初-四一旦相冲/相合，二-五、三-六自动成立。
 // 故「三对皆冲」与「仅查初四」在 64 卦空间上给出同一集合。这不是巧合，而是纳支表结构的推论；
 // 锁定它，是为了将来若有人改动纳支表而破坏此性质时能收到提示（届时引擎内注释需同步更新）。
 const onlyFirst = (rel) => ALL64.filter(b => relOnPairs(b, [[0, 3]], rel)).map(b => C.hexName(b));
 eq('等价性质：仅查初四 ≡ 三对皆冲', ordered(onlyFirst(C.chong)), ordered(CHONG_GUA));
 eq('等价性质：仅查初四 ≡ 三对皆合', ordered(onlyFirst(C.liuhe)), ordered(HE_GUA));
 eq('等价性质：仅查初四亦无冲合交叠', inter(onlyFirst(C.chong), onlyFirst(C.liuhe)), []);
+
+// ---------- 十、变卦的卦型必须按变卦自己的卦画算，不许继承本卦 ----------
+// 这一节守的是 app.js hexTag 的调用口径（2026-12-04 修的那处 bug）：
+//
+//   app.js 旧版 hexTag(p) 收的是整张盘，而盘上 isLiuChong / isLiuHe / soul
+//   （paipan.js:183）全部由**本卦** benBits 算出，压根没有变卦的份。
+//   两处调用（panClassicRows / renderPan 的古籍版式头）都把同一个 p 也传给了
+//   变卦那一段，于是变卦一律照抄本卦标记。王哥报的「兑为泽(六冲) 之 水雷屯(六冲)」
+//   就是这么来的——水雷屯坎宫二世，三对皆不冲不合，凭空多个「六冲」。
+//   穷举 64 卦 × 64 种动爻组合共 4096 盘，被旧口径写错的有 2904 盘。
+//
+// 引擎三函数本来是对的（只吃 bits6），所以这里不需要改引擎，只需把「按各自的
+// 卦画算」这个口径钉死，防将来有人图省事又拿整张盘进去。下方那行 tagByPan()
+// 就是旧的错误写法，连同它一起锁住——它必须与本卦标记不同，才证明这不是空转。
+function tagOfBits(bits6) {
+  const t = [];
+  if (C.chongGua(bits6)) t.push('六冲');
+  if (C.heGua(bits6)) t.push('六合');
+  const s = C.soulGua(bits6);
+  if (s) t.push(s);
+  return t.join('·');
+}
+// 旧写法：拿本卦的三个字段当变卦的（错的，留着当反例）
+function tagByPan(p) {
+  const t = [];
+  if (p.isLiuChong) t.push('六冲');
+  if (p.isLiuHe) t.push('六合');
+  if (p.soul === '游魂' || p.soul === '归魂') t.push(p.soul);
+  return t.join('·');
+}
+
+const now = new Date(2026, 10, 30, 8, 30);
+let bijiaoRan = 0, bijiaoWrongOld = 0;
+const wrongSamples = [];
+ALL64.forEach(function (b) {
+  for (let mask = 0; mask < 64; mask++) {
+    const toss = b.map(function (bit, i) {
+      const moving = (mask >> i) & 1;
+      if (!moving) return bit === 1 ? 1 : 0;
+      return bit === 1 ? 9 : 6;
+    });
+    const p = C.paipan(toss, now);
+    if (!p.hasBian) continue;          // 静卦无变卦，本节不适用
+    bijiaoRan++;
+    const right = tagOfBits(p.bianBits);   // 按变卦自己的卦画
+    const wrong = tagByPan(p);             // 照抄本卦（旧 bug）
+    if (wrong !== right) {
+      bijiaoWrongOld++;
+      if (wrongSamples.length < 5) {
+        wrongSamples.push(C.hexName(p.benBits) + ' 之 ' + p.bianName +
+          '　错误写法给「' + (wrong || '无') + '」，应为「' + (right || '无') + '」');
+      }
+    }
+  }
+});
+// 断言一：穷举空间里，错的写法确实大面积出错（说明这个断言不是在空转）
+eq('变卦卦型：旧写法（照抄本卦）在穷举空间里大面积出错', bijiaoWrongOld > 1000, true);
+// 断言二：正确写法下，变卦标记完全由变卦自己的卦画决定
+const bianCheck = ALL64.map(function (b) {
+  const toss = b.map(function (bit, i) { return i === 0 ? (bit === 1 ? 9 : 6) : (bit === 1 ? 1 : 0); });
+  const p = C.paipan(toss, now);
+  if (!p.hasBian) return null;
+  return tagOfBits(p.bianBits) === tagOfBits(C.paipan(p.bianBits.map(x => x ? 1 : 0), now).benBits) ? 'ok' : 'bad';
+}).filter(Boolean);
+eq('变卦卦型：按自身卦画算 ≡ 把变卦当本卦重排再算', bianCheck.every(x => x === 'ok'), true);
+
+/* ---------- 十之二、直接验 app.js 里真正的 hexTag ----------
+ * 上一节验的是「引擎该怎么用」，但 bug 出在 app.js 的调用口径上。
+ * 真守住它必须拿 app.js 里的那个函数本体来跑，否则引擎再对也没用。
+ *
+ * 做法：按源码抽函数（不 eval 整个 app.js——那需要 DOM）。
+ * 同时扫源码，两处调用必须分别传 benBits / bianBits，不许再传整张盘 p。
+ */
+const APPSRC = fs.readFileSync(__dirname + '/public/app.js', 'utf8');
+
+function extractFn(src, name) {
+  const start = src.indexOf('function ' + name + '(bits6)');
+  if (start < 0) return null;
+  let depth = 0, i = src.indexOf('{', start);
+  const from = i;
+  for (; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') { depth--; if (depth === 0) break; }
+  }
+  return src.slice(start, i + 1);
+}
+const fnSrc = extractFn(APPSRC, 'hexTag');
+eq('app.js 里能找到 hexTag 函数本体', !!fnSrc, true);
+if (fnSrc) {
+  // 造一个最小 LY：hexTag 只用到 chongGua / heGua / soulGua
+  const fakeLY = { chongGua: C.chongGua, heGua: C.heGua, soulGua: C.soulGua };
+  const realHexTag = new Function('LY', fnSrc + '\nreturn hexTag;')(fakeLY);
+
+  // 语法定型：签名必须是 (bits6)，不许再收整张盘
+  eq('hexTag 的入参是卦画 bits6（不再收整张盘）', /function\s+hexTag\s*\(\s*bits6\s*\)/.test(fnSrc), true);
+
+  // 王哥报的那一盘：兑为泽 之 水雷屯
+  const haha = C.paipan([1, 9, 0, 9, 1, 0], now);
+  eq('真 hexTag：本卦兑为泽 → (六冲)', realHexTag(haha.benBits), '(六冲)');
+  eq('真 hexTag：变卦水雷屯 → 空（不冲不合不游魂）', realHexTag(haha.bianBits), '');
+
+  // 静卦传 null / 长度不符 → 空串，不能抛
+  eq('真 hexTag：传 null 返回空串', realHexTag(null), '');
+  eq('真 hexTag：传长度 5 返回空串', realHexTag([1, 0, 0, 1, 0]), '');
+
+  // 穷举核对：真函数的输出必须与「直接按 bits6 算」逐字相同
+  let diffCount = 0;
+  ALL64.forEach(function (b) {
+    const want = tagOfBits(b) ? '(' + tagOfBits(b) + ')' : '';
+    if (realHexTag(b) !== want) diffCount++;
+  });
+  eq('真 hexTag：64 卦逐一与引擎口径一致', diffCount, 0);
+}
+
+/* 调用点扫描：变卦那一段必须传 bianBits。
+ * 旧 bug 的形态是 hexTag(p) / hexTag(pan)——把整张盘传进去，
+ * 那写法会静默通过类型检查却永远给出本卦的标记，只能靠源码扫描拦。
+ *
+ * 扫之前先剥注释：函数上方的说明里写着「旧版签名是 hexTag(p)」，
+ * 不剥会把注释里的反例当成真调用（第一次跑就这么误报了 1 条）。 */
+const APPSRC_CODE = APPSRC
+  .replace(/\/\*[\s\S]*?\*\//g, '')     // 块注释
+  .replace(/^\s*\/\/.*$/gm, '');       // 行注释
+const badCall = /hexTag\s*\(\s*(p|pan|null)\s*\)/g;
+const badHits = (APPSRC_CODE.match(badCall) || []).length;
+eq('app.js 里没有把整张盘传给 hexTag 的调用', badHits, 0);
+const goodCalls = (APPSRC_CODE.match(/hexTag\s*\(\s*(p|pan)\.(benBits|bianBits)\s*\)/g) || []).length;
+eq('app.js 里 hexTag 调用分别传 benBits / bianBits（两处版式 × 各两段＝4 次）', goodCalls, 4);
 
 // ---------- 汇总 ----------
 console.log('卦型判定回归：通过 ' + pass + '　失败 ' + fail + '（含变异自检 ' + MUTS.length + ' 项）');
