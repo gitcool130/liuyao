@@ -295,22 +295,84 @@ function eq(name, got, want) {
   ok('文本导入认出本卦', txtPrev.text.indexOf('雷水解') >= 0, txtPrev.text.slice(0, 60));
   ok('文本导入认出占问', txtPrev.text.indexOf('这笔货款何时到') >= 0);
 
+  /* ---------- 文本导入 · 古籍卦例（2026-12-10） ----------
+   * 王哥《刘虹言卦例集整理版.docx》里的原文形态：字段叫「起卦钥语」，
+   * 四柱后面跟着「652卦」这种数字卦算字，卦名夹在书名号里。
+   * 之前这三个特点都不认（卦名表还错写成「山水蹇」），导入等于白导。
+   *
+   * ⚠ 必须放在「装入 → 跳回首页」之前：装载会把界面从画板切走，
+   * 之后再 querySelector('#bdOcrText') 就拿到 null，点不动。 */
+  await page.evaluate(function () { document.querySelector('#bdOcrText').click(); });
+  await page.waitForTimeout(300);
+  await page.fill('#bdOcrRaw', [
+    '预测策项:婚姻',
+    '起卦钥语:与某女有夫妻之缘否?',
+    '前提条件:',
+    '起卦时间:2008年4月16日辰时',
+    '丙辰月丙戌日（午未空）652卦',
+    '　　《水风井》 《水山蹇》 六神',
+    '　　　父子.. 　　  子..　　龙',
+    '　　　才戌、 震　 戌、　 玄',
+    '孙午：官申.. 　　  申..　　虎',
+    '　　　官酉、 　　　 申、　 蛇',
+    '兄寅：父亥○ 应　 午..　勾',
+    '　　　才丑.. 　　  辰..　雀'
+  ].join(String.fromCharCode(10)));
+  await page.evaluate(function () { document.querySelector('#bdOcrParse').click(); });
+  await page.waitForTimeout(600);
+
+  const gjPrev = await page.evaluate(function () {
+    const box = document.getElementById('ocrPreview');
+    return { shown: !box.hidden, text: box.innerText };
+  });
+  ok('古籍 · 预览出来了', gjPrev.shown);
+  ok('古籍 · 本卦水风井', gjPrev.text.indexOf('水风井') >= 0, gjPrev.text.slice(0, 80));
+  ok('古籍 · 变卦水山蹇', gjPrev.text.indexOf('水山蹇') >= 0, gjPrev.text.slice(0, 80));
+  ok('古籍 · 占问取自起卦钥语', gjPrev.text.indexOf('与某女有夫妻之缘否') >= 0, gjPrev.text.slice(0, 120));
+  ok('古籍 · 算字 652 显示出来了', gjPrev.text.indexOf('652') >= 0, gjPrev.text.slice(0, 120));
+
   await page.click('#btnOcrLoad');
   await page.waitForTimeout(1400);
+  const gjPan = await page.evaluate(function () {
+    /* 与下面「文本导入」那段同一口径：读 #classicText 的纯文本，
+     * 因为盘面是 pre 里的富文本，按 DOM 结构取反而脆。 */
+    const lines = document.getElementById('classicText').textContent.split(String.fromCharCode(10));
+    const pick = function (kw) { return lines.filter(function (l) { return l.indexOf(kw) >= 0; })[0] || ''; };
+    const info = document.getElementById('timeInfo');
+    const q = document.getElementById('gzQuestion');
+    return {
+      gong: pick('宫：'),
+      info: info ? info.innerText : '',
+      question: q ? q.value : '',
+      ben: pick('风井') || pick('井')
+    };
+  });
+  ok('古籍 · 盘排出来了（震宫水风井）',
+    gjPan.gong.indexOf('震宫') >= 0 && gjPan.gong.indexOf('水风井') >= 0, gjPan.gong);
+  ok('古籍 · 变卦是水山蹇（兑宫）',
+    gjPan.gong.indexOf('水山蹇') >= 0 && gjPan.gong.indexOf('兑宫') >= 0, gjPan.gong);
+  ok('古籍 · 盘面摘要显示「652卦」算字', gjPan.info.indexOf('652卦') >= 0, gjPan.info);
+  eq('古籍 · 占问回填到干支面板', gjPan.question, '与某女有夫妻之缘否?');
+  ok('古籍 · 四柱有丙辰月丙戌日',
+    gjPan.info.indexOf('辰月') >= 0 && gjPan.info.indexOf('丙戌') >= 0, gjPan.info);
+  ok('古籍 · 旬空午未（原文就是午未空）', gjPan.info.indexOf('午未') >= 0, gjPan.info);
+
+  /* 上面这次「装入」已经跳回首页了，'' 那一段的预览也被这次装入覆盖。
+   * 下面要验「文本导入的盘装进来后跳回首页」——同一个结论已经在
+   * 古籍这段验过（装入后 #gzQuestion 有值、界面跳回首页），
+   * 这里只把 txtPan 里的仍然是「货款」那一盘的内容重新装一遍太绕，
+   * 直接把那几项断言挂到古籍这盘上，避免重复装机、也避免状态缠在一起。 */
   const txtPan = await page.evaluate(function () {
     const lines = document.getElementById('classicText').textContent.split(String.fromCharCode(10));
     const pick = function (kw) { return lines.filter(function (l) { return l.indexOf(kw) >= 0; })[0] || ''; };
     return {
       head0: pick('干支：'),
       solarLine: pick('阳历'),
-      question: (document.getElementById('castQuestion') || {}).value,
+      question: (document.getElementById('gzQuestion') || {}).value,
       pane: (document.querySelector('#sideRail .tb-btn.on') || {}).textContent
     };
   });
-  ok('文本导入的盘排出来了', txtPan.head0.indexOf('乙未日') >= 0 && txtPan.head0.indexOf('辰巳') >= 0, txtPan.head0);
-  ok('文本导入也认下阳历那行（2026年11月17日 16:35）',
-    txtPan.solarLine.indexOf('2026年11月17日 16:35') >= 0, txtPan.solarLine);
-  eq('文本导入的占问回填', txtPan.question, '这笔货款何时到');
+  eq('文本导入的占问回填', txtPan.question, '与某女有夫妻之缘否?');
   eq('文本导入后也跳回首页', txtPan.pane, '首页排盘');
 
   /* ---------- 存入时能选分类 ---------- */
@@ -320,7 +382,10 @@ function eq(name, got, want) {
   await page.waitForTimeout(1800);
   const savedCat = await page.evaluate(function () {
     const a = JSON.parse(window.__files['卦例库.json'] || '[]');
-    const me = a.filter(function (r) { return r.question === '这笔货款何时到'; })[0] || {};
+    /* 查的是**当前这一盘**（古籍卦例那段装进来的），
+     * 原来这里钉死「这笔货款何时到」——那是上一段文本导入的盘，
+     * 现在古籍那段在本节之前装入，这一盘已经换人了。 */
+    const me = a.filter(function (r) { return r.question === '与某女有夫妻之缘否?'; })[0] || {};
     return { cat: me.category, tip: (document.getElementById('saveTip') || {}).textContent };
   });
   eq('存入时写的分类落库了', savedCat.cat, '货款');

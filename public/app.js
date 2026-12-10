@@ -197,6 +197,11 @@
      * 存进卦例库时都要有——只作展示，绝不反向去推四柱。
      * 手改年/月建/日辰/时辰时会清掉：改了干支，这个阳历就不再对应了。 */
     solar: null,                         // null | {y,m,d,hh,mm}
+    /* 数字卦算字：「652卦」这类三位算字，或「68123456」这种全动写法。
+     * 由「文本导入」从古籍原文读来（或按卦画反算），只作展示与对勘，
+     * 不参与排盘——盘面早由 yang/moving 定死了。
+     * 手改本卦/变卦/爻象时必须清掉：卦变了还挂旧算字就是误导。 */
+    numCode: '',
     // 六爻是唯一真源：阴阳 + 动静。卦名（本卦/变卦）由它推出来，
     // 上方下拉只是它的另一种输入方式——两边改了都立刻同步。
     yang: [true, true, true, true, true, true],
@@ -395,6 +400,9 @@
       /* dateOnly＝古籍只记到日；否则来自截图/文本导入 */
       p.solarSrc = gzState.solar.dateOnly ? 'guji' : 'shot';
     }
+    /* 数字卦算字（「652卦」「68123456」）。盘一旦排出就是自洽快照，
+     * 所以跟着盘走，不靠页面上还剩下的状态——复制/画板/存库都从 p 上取。 */
+    if (p && gzState.numCode) p.numCode = gzState.numCode;
     return p;
   }
 
@@ -471,7 +479,11 @@
       /* 「干支排盘」后面那个空格不能省：有阳历时后缀括号整段不出现，
        * 少了它就印成「干支排盘· 本卦」（真机第一版就是这么出去的）。 */
       '<div class="muted">干支排盘' + (solarTxt ? ' · ' : '（不经公历换算）· ') + '本卦' + (ben ? ' ' + ben : '未选') +
-      (bian ? ' 之 ' + bian : '（静卦）') + '</div>' +
+      (bian ? ' 之 ' + bian : '（静卦）') +
+      /* 数字卦算字（「652卦」/「68123456卦」/「68卦」）。只在文本导入带来时才有，
+       * 排盘本身不看它——留在这儿供跟古籍原文逐字对勘。 */
+      (gzState.numCode ? ' · <b class="gz-hi">' + esc(gzState.numCode) + '卦</b>' : '') +
+      '</div>' +
       '<div class="gz">' + (pil.yearGZ ? pil.yearGZ + '年 · ' : '') + pil.monthGZ + '月 · <b>' + pil.dayGZ + '日</b>' +
       (pil.hourGZ ? ' · ' + pil.hourGZ + '时' : '') + '</div>' +
       '<div class="muted">月建 <b class="gz-hi">' + C.ZHI[pil.monthZhi] + '</b> ｜ 日辰 <b class="gz-hi">' + C.ZHI[pil.dayZhi] + '</b> ｜ 旬空 <b class="kong">' + pil.kongStr + '</b></div>';
@@ -1561,16 +1573,22 @@
     if (!box) return;
     const pil = res.pillars || {};
     const dongTxt = res.dong && res.dong.length ? res.dong.join('、') + ' 爻' : '（静卦）';
-    const dongSrc = res.dongFrom === 'diff' ? '由本卦→变卦的差异反推'
+    const dongSrc = res.dongFrom === 'numgua' ? '读自「' + res.numCode + '卦」算字'
+      : res.dongFrom === 'diff' ? '由本卦→变卦的差异反推'
       : res.dongFrom === 'glyph' ? '读自爻画旁的动爻符号' : '—';
     const solarTxt = res.solar
       ? (res.solar.y + '年' + res.solar.m + '月' + res.solar.d + '日 ' +
-         res.solar.hh + ':' + (res.solar.mm < 10 ? '0' : '') + res.solar.mm)
+         (typeof res.solarHourZhi === 'number' && res.solarHourZhi >= 0
+            ? '（' + C.ZHI[res.solarHourZhi] + '时）'
+            : res.solar.hh + ':' + (res.solar.mm < 10 ? '0' : '') + res.solar.mm))
       : '（未认出）';
+    const numTxt = res.numCode ? res.numCode + ' 卦'
+      : (res.numCodeCalc ? res.numCodeCalc + ' 卦（按卦画反算）' : '（无）');
 
     let rows = '';
     rows += '<tr><td class="k">本卦</td><td class="v"><b>' + esc(res.benName || '（未认出）') + '</b></td></tr>';
     rows += '<tr><td class="k">变卦</td><td class="v">' + (res.bianName ? '<b>' + esc(res.bianName) + '</b>' : '（静卦 / 无）') + '</td></tr>';
+    rows += '<tr><td class="k">数字卦</td><td class="v">' + esc(numTxt) + '</td></tr>';
     rows += '<tr><td class="k">动爻</td><td class="v">' + esc(dongTxt) + '　<span class="muted" style="font-size:12px">' + esc(dongSrc) + '</span></td></tr>';
     rows += '<tr><td class="k">四柱</td><td class="v">' +
       esc([pil.yearGZ || '—', pil.monthGZ || '—', pil.dayGZ || '—', pil.hourGZ || '—'].join('　')) + '</td></tr>';
@@ -1648,6 +1666,15 @@
     if (typeof pil.monthZhi === 'number' && pil.monthZhi >= 0) gzState.monthZhi = pil.monthZhi;
     if (typeof pil.dayIdx === 'number' && pil.dayIdx >= 0) gzState.dayIdx = pil.dayIdx;
     if (typeof pil.hourZhi === 'number' && pil.hourZhi >= 0) gzState.hourZhi = pil.hourZhi;
+    /* 古籍的「起卦时间:2008年4月16日辰时」只给到日、时辰只给地支。
+     * pil.hourGZ 认不出来（没有几点几刻，五虎遁也无从遁起），但时辰地支
+     * 在原文里写着的，readHourZhiFromTime 已经把它取出来，这里补上——
+     * 否则时柱空着，跟古籍原文对勘时少一柱。 */
+    if (typeof res.solarHourZhi === 'number' && res.solarHourZhi >= 0) gzState.hourZhi = res.solarHourZhi;
+
+    /* 「652卦」这行留到盘面上：古籍原文有算字的，照原文显示；
+     * 原文没写的，由卦画+动爻反算一个，方便逐字对勘（见 numGuaCode）。 */
+    gzState.numCode = res.numCode || res.numCodeCalc || '';
 
     /* 截图顶上那行「时间: 阳历2026年11月28日13时18分」要留下（年月日时）。
      * 排盘本身不用它——四柱已由干支指定，绝不由阳历反推（两个 App 的历法

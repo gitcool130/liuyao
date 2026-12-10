@@ -176,6 +176,128 @@ eq('整条 · 本卦', r4.benName, '雷水解');
 eq('整条 · 日柱', r4.pillars.dayGZ, '乙未');
 eq('整条 · 占问不被阳历那行截断', r4.question, '这个月业绩能达标吗');
 
+/* ============================================================
+ * 古籍卦例（2026-12-10）
+ *
+ * 王哥的《刘虹言卦例集整理版.docx》里，每个卦例长这样：
+ *   预测策项:婚姻
+ *   起卦钥语:与某女有夫妻之缘否?
+ *   前提条件:
+ *   起卦时间:2008年4月16日辰时
+ *   丙辰月丙戌日（午未空）652卦
+ *   　　《水风井》 《水山蹇》 六神
+ * 与排盘 App 的截图不是一个路子：字段名不同（钥语而非占问）、
+ * 多一个「数字卦算字」、卦名夹在书名号里。这一节把这几种写法钉死。
+ * ============================================================ */
+
+/* ① 卦名表必须与六十四卦标准写法一字不差。
+ * 旧版把「水山蹇」写成「山水蹇」，编辑距离 2 > 容错 1，
+ * 于是《水风井》《水山蹇》永远认不出（实测）。 */
+(function () {
+  const std = (typeof LY.HEXNAMES === 'object') ? Object.keys(LY.HEXNAMES).map(function (k) { return LY.HEXNAMES[k]; }) : null;
+  if (std) {
+    const miss = std.filter(function (n) { return LY.ocrPaipan.HEX_FULL.indexOf(n) < 0; });
+    eq('卦名表与六十四卦表完全一致（不增不减不改写）', miss, []);
+  }
+})();
+ok('卦名表里有「水山蹇」（上坎下艮，不是山水蹇）',
+  LY.ocrPaipan.HEX_FULL.indexOf('水山蹇') >= 0);
+ok('卦名表里没有「山水蹇」这个错写',
+  LY.ocrPaipan.HEX_FULL.indexOf('山水蹇') < 0);
+
+/* ② 起卦钥语 = 占问 */
+const GUJI_652 = [
+  '预测策项:婚姻',
+  '起卦钥语:与某女有夫妻之缘否?',
+  '前提条件:',
+  '起卦时间:2008年4月16日辰时',
+  '丙辰月丙戌日（午未空）652卦',
+  '　　《水风井》 《水山蹇》 六神',
+  '　　　父子.. 　　  子..　　龙',
+  '　　　才戌、 震　 戌、　 玄',
+  '孙午：官申.. 　　  申..　　虎',
+  '　　　官酉、 　　　 申、　 蛇',
+  '兄寅：父亥○ 应　 午..　勾',
+  '　　　才丑.. 　　  辰..　雀'
+].join('\n');
+const g1 = LY.ocrPaipan.parse(GUJI_652);
+eq('古籍 · 起卦钥语就是占问', g1.question, '与某女有夫妻之缘否?');
+eq('古籍 · 本卦（书名号内）', g1.benName, '水风井');
+eq('古籍 · 变卦（同一排右边那个）', g1.bianName, '水山蹇');
+eq('古籍 · 月柱', g1.pillars.monthGZ, '丙辰');
+eq('古籍 · 日柱', g1.pillars.dayGZ, '丙戌');
+eq('古籍 · 日柱索引（丙戌=22）', g1.pillars.dayIdx, 22);
+eq('古籍 · 公历', g1.solar, { y: 2008, m: 4, d: 16, hh: 0, mm: 0 });
+eq('古籍 · 时辰地支（辰时=4）', g1.solarHourZhi, 4);
+eq('古籍 · 算字照原文', g1.numCode, '652');
+eq('古籍 · 动爻读自算字', g1.dong, [2]);
+eq('古籍 · 动爻来源标 numgua', g1.dongFrom, 'numgua');
+eq('古籍 · 没有警告', g1.warnings, []);
+
+/* ③ 算字三种写法，各自反推出的卦必须与原文两卦一致 */
+function numOf(txt) {
+  const r = LY.ocrPaipan.parse(txt);
+  return { ben: r.benName, bian: r.bianName, dong: r.dong, code: r.numCode };
+}
+eq('算字 652（单动）→ 水风井之 水山蹇，二爻动',
+  numOf('起卦钥语:某\n丙辰月丙戌日 652卦'), { ben: '水风井', bian: '水山蹇', dong: [2], code: '652' });
+eq('算字 263（单动）→ 泽水困 之 泽风大过，三爻动',
+  numOf('起卦钥语:某\n丙辰月乙未日 263卦'), { ben: '泽水困', bian: '泽风大过', dong: [3], code: '263' });
+eq('算字 68123456（六爻全动）→ 水地比 之 火天大有',
+  numOf('起卦钥语:某\n丙辰月丙戌日 68123456卦'), { ben: '水地比', bian: '火天大有', dong: [1, 2, 3, 4, 5, 6], code: '68123456' });
+eq('算字 68（静卦）→ 水地比，无变卦',
+  numOf('起卦钥语:某\n丙辰月丙戌日 68卦'), { ben: '水地比', bian: null, dong: [], code: '68' });
+
+/* ④ 反算：卦画 + 动爻 → 算字 */
+(function () {
+  const I = LY.ocrPaipan._internals;
+  eq('反算 · 水风井二爻 → 652', I.numGuaCode(I.benBitsOfName('水风井'), [2]), '652');
+  eq('反算 · 泽水困三爻 → 263', I.numGuaCode(I.benBitsOfName('泽水困'), [3]), '263');
+  eq('反算 · 水地比全动 → 68123456', I.numGuaCode(I.benBitsOfName('水地比'), [1, 2, 3, 4, 5, 6]), '68123456');
+  eq('反算 · 水地比静卦 → 68', I.numGuaCode(I.benBitsOfName('水地比'), []), '68');
+  /* 六十四卦逐个过一遍：算字反推回来的卦必须是它自己 */
+  let bad = [];
+  LY.ocrPaipan.HEX_FULL.forEach(function (n) {
+    const bits = I.benBitsOfName(n);
+    const code = I.numGuaCode(bits, [2]);
+    if (I.hexNameOfBits(bits) !== n || code.length !== 3) bad.push(n);
+  });
+  eq('反算 · 64 卦自反推全部回到自己', bad, []);
+})();
+
+/* ⑤ 单字简称：「《蒙》」「《蹇》」「井之蹇」 */
+(function () {
+  const r = LY.ocrPaipan.parse('《蒙》 之 《蹇》\n丙辰月丙戌日');
+  eq('单字简称 · 《蒙》= 山水蒙', r.benName, '山水蒙');
+  eq('单字简称 · 《蹇》= 水山蹇', r.bianName, '水山蹇');
+  const r2 = LY.ocrPaipan.parse('井之蹇\n丙辰月丙戌日');
+  eq('单字简称 · 「井之蹇」本卦', r2.benName, '水风井');
+  eq('单字简称 · 「井之蹇」变卦', r2.bianName, '水山蹇');
+  /* 有歧义的字绝不能认：「过」既是大过又是小过，「有」既是同人又是有 */
+  const I = LY.ocrPaipan._internals;
+  ok('歧义单字「过」不进简称表', !('过' in I.HEX_SHORT));
+  ok('歧义单字「有」不进简称表', !('有' in I.HEX_SHORT));
+  ok('歧义单字「人」不进简称表', !('人' in I.HEX_SHORT));
+})();
+
+/* ⑥ 日期不能被当成算字（「2008年4月16日」里的数字满篇都是） */
+(function () {
+  const r = LY.ocrPaipan.parse('起卦钥语:某\n起卦时间:2008年4月16日辰时\n丙辰月丙戌日（午未空）\n《水风井》 《水山蹇》');
+  eq('无算字 · 不会被「16日」后面的数字凑成假算字', r.numCode, '');
+  eq('无算字 · 卦名照样认', [r.benName, r.bianName], ['水风井', '水山蹇']);
+  ok('无算字 · 反算出一个给对勘用', r.numCodeCalc.length >= 2, r.numCodeCalc);
+})();
+
+/* ⑦ 同一排两个卦名必须**都**读到（旧版只读到右边那个） */
+(function () {
+  const built = LY.ocrPaipan._internals.toRows('《水地比》 《火天大有》');
+  const groups = LY.ocrPaipan._internals.groupRows(built.rows);
+  const hexes = LY.ocrPaipan._internals.readHexNames(groups);
+  eq('并排两卦 · 两个都读到', hexes.map(function (h) { return h.name; }), ['水地比', '火天大有']);
+  eq('并排两卦 · 左边是本卦', LY.ocrPaipan._internals.readPair('《水地比》 《火天大有》', hexes),
+    { ben: '水地比', bian: '火天大有', how: 'same-row' });
+})();
+
 /* ---------- 汇总 ---------- */
 console.log('\n截图导入 · 解析层：' + pass + ' 项通过' + (fail ? '，' + fail + ' 项失败' : ''));
 if (fail) process.exit(1);
