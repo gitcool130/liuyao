@@ -330,6 +330,16 @@ function eq(name, got, want) {
   ok('古籍 · 变卦水山蹇', gjPrev.text.indexOf('水山蹇') >= 0, gjPrev.text.slice(0, 80));
   ok('古籍 · 占问取自起卦钥语', gjPrev.text.indexOf('与某女有夫妻之缘否') >= 0, gjPrev.text.slice(0, 120));
   ok('古籍 · 算字 652 显示出来了', gjPrev.text.indexOf('652') >= 0, gjPrev.text.slice(0, 120));
+  /* ⚠ 必须钉死「直接读到」而不是「按卦画反算」。
+   * 2026-12-10 王哥截图里就是 `652 卦（按卦画反算）`——说明当时算字没读进来、
+   * 是拿卦画倒推的。两条路看着都显示 652，但一条是原文、一条是推算，
+   * 一旦卦名认错就跟着错。这里直接把「反算」这个后缀判死。 */
+  ok('古籍 · 算字读自原文（不是反算）',
+    gjPrev.text.indexOf('按卦画反算') < 0, gjPrev.text.slice(0, 120));
+  ok('古籍 · 动爻来源是算字（不是两卦差异）',
+    gjPrev.text.indexOf('读自「652卦」算字') >= 0, gjPrev.text.slice(0, 160));
+  ok('古籍 · 没有「动爻不一致」的警告',
+    gjPrev.text.indexOf('不一致') < 0, gjPrev.text.slice(0, 200));
 
   await page.click('#btnOcrLoad');
   await page.waitForTimeout(1400);

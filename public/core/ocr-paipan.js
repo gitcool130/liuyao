@@ -434,7 +434,11 @@
    * 上下卦与动爻就是确定的，还能反过来校验卦名认得对不对。
    */
   function readNumGua(text) {
-    const s = String(text);
+    /* 全角数字先归一成半角：古籍整理稿（Word 里敲的）常混进「６５２卦」，
+     * 而下面几条正则只认 [1-8]。这个转换只动数字，不影响别的字符。 */
+    const s = String(text).replace(/[０-９]/g, function (ch) {
+      return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+    });
 
     /* ① 全动写法：8 位，「上卦数 下卦数」+「1..6 六个动爻位」
      *   「68123456」→ 6坎上、8坤下，六爻全动 = 水地比 之 火天大有。
@@ -458,8 +462,9 @@
     /* ② 三位算字「652卦」：上卦 + 下卦 + 一个动爻
      *   「652」→ 上坎下巽、二爻动 = 水风井 之 水山蹇。
      *   必须排在两位静卦之前认：三位里的第三位是动爻 1..6，
-     *   而两位写法只到 8，靠紧挨「卦」字区分，两者不会互相吞。 */
-    const m = s.match(/([1-8])([1-8])([1-6])\s*[卦挂]|[卦挂数]\s*([1-8])([1-8])([1-6])/);
+     *   而两位写法只到 8，靠紧挨「卦」字区分，两者不会互相吞。
+     *   另外也认「数字卦:652」「算字 652」这种带标签的写法（古籍整理稿里有）。 */
+    const m = s.match(/([1-8])([1-8])([1-6])\s*[卦挂]|[卦挂数][:：]?\s*([1-8])([1-8])([1-6])/);
     if (m) {
       const a = +(m[1] || m[4]), b = +(m[2] || m[5]), c = +(m[3] || m[6]);
       const upName = XIANTIAN8[a - 1], loName = XIANTIAN8[b - 1];
@@ -544,31 +549,53 @@
    * OCR 实测读不到 ○×（太小），所以②是主力。 */
   const DONG_RE = /[○×✕✖〇◎]/;
 
+  /* 六神在**行尾**时也要认：古籍排版是「爻画 … 六神」，六神列在最右边
+   * （`父子.. 　　子..　　龙`）。旧实现只认 `comp.indexOf(k) === 0`，
+   * 于是整段六神一行都匹配不上、byGlyph 恒为 null，动爻只能退回
+   * 「两卦差异」反推——而那个反推依赖本卦/变卦两边都识别对了。
+   * 2026-12-10 王哥粘古籍原文时就这么丢的动爻。 */
+  function beastOfLine(comp) {
+    /* 行首、行尾都算。但必须避开「天喜-未」这类把神煞名当六神的行：
+     * 判据是行里得真的有爻画（.. 、 ○ × 之类），且六神字独立成列。 */
+    for (const k in BEAST_ALIAS) {
+      const full = BEAST_ALIAS[k];
+      if (comp.indexOf(k) === 0 || comp.indexOf(k + ':') === 0) return full;
+    }
+    for (const k in BEAST_ALIAS) {
+      const full = BEAST_ALIAS[k];
+      if (comp.length > k.length && comp.lastIndexOf(k) === comp.length - k.length) return full;
+    }
+    return null;
+  }
+
   function readMovingFromBeasts(groups) {
-    /* 六神行是逐爻的：玄武=上、白虎=五、螣蛇=四、勾陈=三、朱雀=二、青龙=初。
-     * 把每个六神所在的那一横排整体看一眼，有 ○× 就记该爻动。 */
-    const byBeast = {};
+    /* ⚠ 不要靠「六神名 → 固定爻位」推。六神是随日干起的
+     * （甲乙起青龙、丙丁起朱雀、戊起勾陈、己起螣蛇、庚辛起白虎、壬癸起玄武），
+     * 青龙不一定在初爻。旧实现写死 BEAST_ORDER 里的「青龙=初爻」，
+     * 遇到丙戌日（朱雀起初爻、青龙反在上爻）就把勾陈当成三爻——
+     * 而丙戌日勾陈其实在二爻，于是「动爻 3」和真正的 2 对不上，
+     * 还多出一条自相矛盾的警告。
+     *
+     * 正确判据是**行的先后**：本卦爻画永远从上爻排到初爻（手机 App 与
+     * 古籍都是这个排法），所以第一个带六神的行是上爻，最后一个带六神的
+     * 行是初爻。六神叫什么名字完全不用管。 */
+    const rows = [];
     groups.forEach(function (g, gi) {
       const comp = g.compact;
-      /* 只认「以六神开头」的行，避免把「天喜-未」这种误当六神 */
-      for (const k in BEAST_ALIAS) {
-        if (comp.indexOf(k) === 0 || comp.indexOf(k + ':') === 0) {
-          if (!byBeast[BEAST_ALIAS[k]]) byBeast[BEAST_ALIAS[k]] = { g: g, gi: gi };
-          break;
-        }
-      }
+      const beast = beastOfLine(comp);
+      if (beast) rows.push({ beast: beast, comp: comp, gi: gi });
     });
-    const names = Object.keys(byBeast);
-    if (names.length < 6) return null;
+    if (rows.length < 6) return null;
+
+    /* 只取最后 6 行——上面可能还有「六神」表头或别的干扰行 */
+    const six = rows.slice(-6);
 
     const dong = [];
-    for (let i = 0; i < 6; i++) {
-      const beast = BEAST_ORDER[i];
-      const rec = byBeast[beast];
-      if (!rec) continue;
-      if (DONG_RE.test(rec.g.compact)) dong.push(i + 1);
-    }
-    return dong;
+    six.forEach(function (r, i) {
+      /* 第 i 条（0 起）是第 (6-i) 爻：i=0 → 上爻 6，i=5 → 初爻 1 */
+      if (DONG_RE.test(r.comp)) dong.push(6 - i);
+    });
+    return dong.sort(function (a, b) { return a - b; });
   }
 
   /* 由两卦差异反推动爻（本卦 010100 → 变卦 000000 → 动二、四） */
@@ -581,17 +608,30 @@
 
   /* ---------- 4. 占问 / 方式 / 公历 ---------- */
 
+  /* 占问的「到此为止」判据：碰到干支行、数字卦、四柱就停。
+   * 因为 fullCompact 已经**去掉了所有空白与换行**（compactOf 的 `\s+ -> ''`），
+   * 原来靠 `[^\n]` 收尾是无效的——换行早没了。2026-12-10 王哥只粘两行
+   * （钥语 + 干支行）时，占问就把整行干支和算字一起吃了进去。
+   *
+   * 判据要挑「绝不可能是占问的一部分」的形态：
+   *   · 「干支+月/日/时」：丙辰月 丙戌日 乙未日 …
+   *   · "652卦" 这种算字收尾
+   *   · "公历/阳历/起卦时间/时间/月日/方式/卦身/神煞" 这些字段名 */
+  const Q_STOP = '(?=前提条件|起卦时间|公历|阳历|月日|方式|卦身|神煞|时间'
+    + '|[甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥][年月日时]'
+    + '|\\d{2,8}\\s*[卦挂]|$)';
+
   function readQuestion(fullCompact) {
     /* 古籍卦例的标准字段是「起卦钥语:」，与排盘 App 的「占问:」等价。
      * 「前提条件:」是场景补充，正常不当占问；但钥语缺失时拿它兜底，
      * 因为不少卦例的句意就写在前提里。 */
-    const m0 = fullCompact.match(/起?卦?钥语:([^\n]{1,60}?)(?=前提条件|起卦时间|公历|阳历|时间|$)/);
+    const m0 = fullCompact.match(new RegExp('起?卦?钥语:([^\\n]{1,60}?)' + Q_STOP));
     if (m0 && m0[1]) return m0[1].trim();
-    const m = fullCompact.match(/占(?:问|事|间|念)?:([^\n]{1,40}?)(?=卦身|神煞|时间|月日|方式|$)/);
+    const m = fullCompact.match(new RegExp('占(?:问|事|间|念)?:([^\\n]{1,40}?)' + Q_STOP));
     if (m && m[1]) return m[1];
-    const m2 = fullCompact.match(/(?:问念|求测|测事|问题):([^\n]{1,40}?)(?=卦身|神煞|时间|月日|$)/);
+    const m2 = fullCompact.match(new RegExp('(?:问念|求测|测事|问题):([^\\n]{1,40}?)' + Q_STOP));
     if (m2 && m2[1]) return m2[1];
-    const m3 = fullCompact.match(/前提条件:([^\n]{1,60}?)(?=起卦时间|公历|阳历|$)/);
+    const m3 = fullCompact.match(new RegExp('前提条件:([^\\n]{1,60}?)' + Q_STOP));
     return m3 && m3[1] ? m3[1] : '';
   }
 
@@ -728,7 +768,11 @@
     }
     if (!pair.ben) warnings.push('没认出本卦卦名——请从下拉里手动选一个');
     if (pil.dayIdx < 0) warnings.push('没认出日柱干支——日干决定六神，必须手填');
-    if (!solar) warnings.push('没认出公历时刻（只影响补录占时，不影响盘面）');
+    /* 公历不是必需项：古籍卦例常常只给干支不给公历（王哥 2026-12-10
+     * 粘的简写就只有「钥语 + 丙辰月丙戌日 652卦」）。盘面完全正确时
+     * 为这一条弹红字，等于把「格式没写全」说成「认错了」。
+     * 所以只在「干支也没认全」时才提，其余情况安静放过。 */
+    if (!solar && pil.dayIdx < 0) warnings.push('没认出公历时刻（只影响补录占时，不影响盘面）');
     if (!pair.bian && dongFrom === 'none' && !(num && num.still)) {
       warnings.push('只有一卦、也没读到动爻符号——按静卦处理');
     }
