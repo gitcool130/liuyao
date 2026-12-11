@@ -435,79 +435,74 @@
    */
   function readNumGua(text) {
     /* 全角数字先归一成半角：古籍整理稿（Word 里敲的）常混进「６５２卦」，
-     * 而下面几条正则只认 [1-8]。这个转换只动数字，不影响别的字符。 */
+     * 而下面的正则只认 [1-8]。这个转换只动数字，不影响别的字符。 */
     const s = String(text).replace(/[０-９]/g, function (ch) {
       return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
     });
 
-    /* ① 全动写法：8 位，「上卦数 下卦数」+「1..6 六个动爻位」
-     *   「68123456」→ 6坎上、8坤下，六爻全动 = 水地比 之 火天大有。
-     *   判据不是「长度 8」而是「前两位 1..8、后六位恰好 123456 原位」，
-     *   免把「2008年4月16日」这种日期里的八位数字当成算字。 */
-    const eight = s.match(/([1-8])\s*([1-8])\s*1\s*2\s*3\s*4\s*5\s*6/);
-    if (eight) {
-      const upN = +eight[1], loN = +eight[2];
+    /* 算字的**唯一规则**（刘虹言卦例集全书 175 处实测归纳）：
+     *   第 1 位 = 上卦先天数，第 2 位 = 下卦先天数，
+     *   第 3 位以后**每一位都是一个动爻位**。
+     *
+     * 于是位数就是「2 + 动爻个数」：
+     *   2 位  = 静卦（无动爻）      例「68卦」→ 水地比
+     *   3 位  = 一爻动              例「652卦」→ 水风井 二爻动 之 水山蹇
+     *   4 位  = 二爻动              例「2635卦」→ 泽水困 三、五爻动 之 雷风恒
+     *   5 位  = 三爻动              例「65235卦」→ 水风井 二三五动 之 坤为地
+     *   6 位  = 四爻动              例「471234卦」
+     *   7 位  = 五爻动              例「2812345卦」
+     *   8 位  = 六爻全动            例「68123456卦」→ 水地比 之 火天大有
+     *
+     * ⚠ 2026-12-11 王哥报「2635卦被读成 635卦」：旧实现只硬写了 3 位和 8 位
+     * 两套规则，4 位的「2635」落进 3 位那条正则时，因为 `2` 后面不紧跟「卦」，
+     * 正则就从第 2 个字符起匹配了 `635卦`——正好漏掉最高位的那一口。
+     * 教训：**算字要按「整段数字」认，绝不能允许在数字中间起匹配。**
+     * 所以这里先抓「连续数字 + 卦/挂」的整段，再校验它的内部结构。 */
+    const runs = String(s).matchAll(/(\d+)\s*[卦挂]|[卦挂数][:：]?\s*(\d+)/g);
+    for (const m of runs) {
+      const code = m[1] || m[2];
+      const at = m.index;
+      /* 结构校验：2..8 位；前两位 1..8；第 3 位起都是 1..6（爻位） */
+      if (code.length < 2 || code.length > 8) continue;
+      if (!/^[1-8][1-8]/.test(code)) continue;
+      if (!/^[1-8][1-8][1-6]*$/.test(code)) continue;
+
+      const upN = +code[0], loN = +code[1];
       const upName = XIANTIAN8[upN - 1], loName = XIANTIAN8[loN - 1];
-      if (upName && loName) {
-        const benBits = TRIG_BITS[loName].concat(TRIG_BITS[upName]);
-        const bianBits = benBits.map(function (b) { return 1 - b; });   // 六爻全动 = 全变
-        return {
-          code: '' + upN + loN + '123456', upName: upName, loName: loName,
-          moving: [1, 2, 3, 4, 5, 6], movingAll: true,
-          benBits: benBits, bianBits: bianBits
-        };
-      }
-    }
+      if (!upName || !loName) continue;
 
-    /* ② 三位算字「652卦」：上卦 + 下卦 + 一个动爻
-     *   「652」→ 上坎下巽、二爻动 = 水风井 之 水山蹇。
-     *   必须排在两位静卦之前认：三位里的第三位是动爻 1..6，
-     *   而两位写法只到 8，靠紧挨「卦」字区分，两者不会互相吞。
-     *   另外也认「数字卦:652」「算字 652」这种带标签的写法（古籍整理稿里有）。 */
-    const m = s.match(/([1-8])([1-8])([1-6])\s*[卦挂]|[卦挂数][:：]?\s*([1-8])([1-8])([1-6])/);
-    if (m) {
-      const a = +(m[1] || m[4]), b = +(m[2] || m[5]), c = +(m[3] || m[6]);
-      const upName = XIANTIAN8[a - 1], loName = XIANTIAN8[b - 1];
-      /* 前面紧挨着「年/月/日」的一律不当算字：那是日期碎片。
-       * 例：原文「2008年4月16日…」+ 三位数时，正则会从「16日丙」之后
-       * 滑过去凑出「442」这种假算字。 */
-      const pre = s.slice(Math.max(0, m.index - 1), m.index);
-      if (!/年月日/.test(pre) && upName && loName && c >= 1 && c <= 6) {
-        const benBits = TRIG_BITS[loName].concat(TRIG_BITS[upName]);
-        const bianBits = benBits.map(function (bit, i) { return (i + 1) === c ? 1 - bit : bit; });
-        return {
-          code: '' + a + b + c, upName: upName, loName: loName,
-          moving: [c], movingAll: false, still: false,
-          benBits: benBits, bianBits: bianBits
-        };
+      /* 日期碎片排除。**只对两位下手**：
+       * 「2008年4月16日」里的「16」形式上是合法静卦（上乾下坎），
+       * 但它紧挨年月日，是日期而不是算字。
+       *
+       * ⚠ 判据不能只看「前一个字是不是年月日」——古籍最常见的写法
+       * 恰恰是「丙戌日 68卦」（日字后面直接跟算字，中间可能还夹空格）。
+       * 真正该毙掉的是「数字本身属于一个日期」的情形，也就是：
+       *   · 前面紧贴别的数字（`2008年4月16日` 的 `16` 前面是 `4`）
+       *   · 后面紧跟年月日（`68年` 这种写法不存在于生日语境里，但保留）
+       * 所以先看紧邻的那个字符是不是数字：是数字就一定是日期碎片。 */
+      if (code.length === 2) {
+        const before1 = s.slice(Math.max(0, at - 1), at);
+        const before2 = s.slice(Math.max(0, at - 2), at);
+        const after1 = s.slice(at + m[0].length, at + m[0].length + 1);
+        if (/\d/.test(before1)) continue;              // 4|16 → 是日期
+        if (/[年月日]/.test(before1) && /[年月]/.test(before2)) continue;  // 4月|16日
+        if (/[年月日]/.test(after1)) continue;
       }
-    }
 
-    /* ③ 静卦写法：两位「68卦」——上卦数 + 下卦数，没有动爻
-     *   「68」→ 上坎下坤 = 水地比，无动爻。
-     *   只认紧挨着「卦」字的（否则「2008」「68」这种数字满篇都是），
-     *   且必须排除日期：前有「年/月/日」、后有「日/年/月」的不算。 */
-    const stat = s.match(/([1-8])([1-8])\s*[卦挂]/);
-    if (stat) {
-      const at = stat.index;
-      const before = s.slice(Math.max(0, at - 2), at);
-      const after = s.slice(at + stat[0].length, at + stat[0].length + 2);
-      /* 两位算字最容易跟「日期碎片」撞车：2008年4月16日 里的「16」、
-       * 或者「68卦」出现在「2008年」后面。所以两头都要挡。 */
-      const lookBack = s.slice(Math.max(0, at - 6), at + stat[0].length);
-      if (!/年月日/.test(before) && !/年月日/.test(after)
-          && !/(\d{3,})\s*[年月日]/.test(lookBack)) {
-        const upN = +stat[1], loN = +stat[2];
-        const upName = XIANTIAN8[upN - 1], loName = XIANTIAN8[loN - 1];
-        if (upName && loName) {
-          const benBits = TRIG_BITS[loName].concat(TRIG_BITS[upName]);
-          return {
-            code: '' + upN + loN, upName: upName, loName: loName,
-            moving: [], movingAll: false, still: true,
-            benBits: benBits, bianBits: null
-          };
-        }
-      }
+      const moving = code.slice(2).split('').map(Number)
+        .sort(function (a, b) { return a - b; });
+      const benBits = TRIG_BITS[loName].concat(TRIG_BITS[upName]);
+      const bianBits = moving.length
+        ? benBits.map(function (b, i) { return moving.indexOf(i + 1) >= 0 ? 1 - b : b; })
+        : null;
+
+      return {
+        code: code, upName: upName, loName: loName,
+        moving: moving, movingAll: moving.length === 6,
+        still: moving.length === 0,
+        benBits: benBits, bianBits: bianBits
+      };
     }
     return null;
   }
@@ -536,9 +531,11 @@
     }
     if (!upN || !loN) return '';
     const mv = (moving || []).slice().sort(function (a, b) { return a - b; });
-    if (mv.join('') === '123456') return '' + upN + loN + '123456';   // 全动
-    if (!mv.length) return '' + upN + loN;                            // 静卦只给两位
-    return '' + upN + loN + mv[0];                                    // 单动给三位
+    /* 与 readNumGua 同一套规则：2 位静卦，3 位 1 动，4 位 2 动 … 8 位 6 动。
+     * 不能像旧版只给「单动三位」——多爻动时那样写出来的是残码，
+     * 跟原文对不上（且还会被 readNumGua 读成另一组动爻）。 */
+    if (!mv.length) return '' + upN + loN;
+    return '' + upN + loN + mv.join('');
   }
 
 

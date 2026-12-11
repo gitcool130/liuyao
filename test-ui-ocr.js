@@ -408,6 +408,65 @@ function eq(name, got, want) {
     return (document.getElementById('saveCat') || {}).value;
   }), '');
 
+  /* ---------- 文本导入 · 四位算字（2026-12-11 王哥报的 bug） ----------
+   * 原始卦例：辛卯月己亥日（辰巳空）2635卦 → 泽水困 之 雷风恒，三、五爻动。
+   * 旧实现只认 3 位与 8 位两套规则，「2635」落进 3 位那条正则时从第 2 个
+   * 字符起匹配成「635卦」，把最高位整个丢掉——界面显示「635 卦」、
+   * 动爻只剩 5（应该是 3、5）。
+   *
+   * 算字的真规则只有一条：前两位=上下卦，第 3 位起每位一个动爻。
+   * 位数就是 2 + 动爻个数，2..8 位都合法。
+   *
+   * ⚠ 位置：这一段只做「解析预览」，**不点装入**，所以不会把界面从画板
+   * 切回首页。必须放在所有「导入→装入→首页断言」之后再跑，否则会像
+   * 上一版那样把后面的 #saveCat 断言带成不可见。 */
+  await page.click('#sideRail .tb-btn[data-k="board"]');
+  await page.waitForTimeout(500);
+  await page.evaluate(function () { document.querySelector('#bdOcrText').click(); });
+  await page.waitForTimeout(300);
+  await page.fill('#bdOcrRaw', [
+    '起卦钥语:我会不会离婚',
+    '前提条件:已经分居三个月。',
+    '起卦时间:2006年3月11日戌时',
+    '辛卯月己亥日（辰巳空）  2635卦'
+  ].join(String.fromCharCode(10)));
+  await page.evaluate(function () { document.querySelector('#bdOcrParse').click(); });
+  await page.waitForTimeout(600);
+  const n4Prev = await page.evaluate(function () {
+    const box = document.getElementById('ocrPreview');
+    const lines = box.innerText.split(String.fromCharCode(10));
+    const pick = function (kw) {
+      return lines.filter(function (l) { return l.indexOf(kw) >= 0; })[0] || '';
+    };
+    return {
+      shown: !box.hidden,
+      text: box.innerText,
+      numRow: pick('数字卦'),
+      dongRow: pick('动爻')
+    };
+  });
+  ok('四位算字 · 预览出来了', n4Prev.shown);
+  ok('四位算字 · 本卦泽水困', n4Prev.text.indexOf('泽水困') >= 0, n4Prev.text.slice(0, 80));
+  ok('四位算字 · 变卦雷风恒', n4Prev.text.indexOf('雷风恒') >= 0, n4Prev.text.slice(0, 100));
+  /* 这一条是本 bug 的正题：显示必须是 2635，绝不能是 635。
+   * ⚠ 两次踩同一个坑：不能对整段 text 判 indexOf('635 卦')——'2635 卦'
+   * 本身就含子串 '635 卦'，那样无论对错都会假红。
+   * 正确判法是「635 前面不能是数字」：真错成 635 时它的前邻是标签后的
+   * 空白/Tab（非数字），能命中；正确显示 2635 时前邻是 '2'（数字），不命中。 */
+  ok('四位算字 · 显示「2635 卦」而不是「635 卦」',
+    n4Prev.numRow.indexOf('2635 卦') >= 0 && !/(^|\D)635\s*卦/.test(n4Prev.numRow),
+    n4Prev.numRow || n4Prev.text.slice(0, 160));
+  ok('四位算字 · 动爻三、五（不是只剩五）',
+    /3、5\s*爻/.test(n4Prev.text) || n4Prev.text.indexOf('3、5') >= 0,
+    n4Prev.text.slice(0, 160));
+  ok('四位算字 · 动爻读自算字', n4Prev.text.indexOf('读自「2635卦」算字') >= 0,
+    n4Prev.dongRow || n4Prev.text.slice(0, 180));
+  ok('四位算字 · 零警告', n4Prev.text.indexOf('不一致') < 0 && n4Prev.text.indexOf('没认出') < 0,
+    n4Prev.text.slice(0, 200));
+  ok('四位算字 · 占问干净', n4Prev.text.indexOf('我会不会离婚') >= 0 &&
+    n4Prev.text.indexOf('我会不会离婚辛卯') < 0, n4Prev.text.slice(0, 200));
+  ok('四位算字 · 戌时补上时支', n4Prev.text.indexOf('（戌时）') >= 0, n4Prev.text.slice(0, 200));
+
   /* ---------- 放弃按钮 ---------- */
   await backToBoardAndShot();
   await page.click('#btnOcrCancel');
